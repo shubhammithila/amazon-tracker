@@ -7,9 +7,9 @@ set -euo pipefail
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 CLAUDE_DIR="$HOME/Downloads/Claude"
-OUT="$CLAUDE_DIR/Morning brief/data"
-SHOPIFY_ENV="$CLAUDE_DIR/Mithila Shopify Reports/shopify.env"
-SHIPROCKET_ENV="$CLAUDE_DIR/GENERAL/creator-tracker/.env"
+OUT="${BRIEF_OUT:-$CLAUDE_DIR/Morning brief/data}"
+SHOPIFY_ENV="${BRIEF_SHOPIFY_ENV:-$CLAUDE_DIR/Mithila Shopify Reports/shopify.env}"
+SHIPROCKET_ENV="${BRIEF_SHIPROCKET_ENV:-$CLAUDE_DIR/GENERAL/creator-tracker/.env}"
 
 # shopify.env names its keys SHOP / CLIENT_ID / CLIENT_SECRET; the Tracker reads SHOPIFY_*.
 if [[ -f "$SHOPIFY_ENV" ]]; then
@@ -28,4 +28,5 @@ ENV_ARGS=()
 
 cd "$HERE"   # the Tracker's own .env (SP-API and Ads) is read from here by app.config
 mkdir -p "$OUT"
-exec .venv/bin/python -m app.brief --out "$OUT" "${ENV_ARGS[@]}" "$@"
+# `${arr[@]+...}`: macOS /bin/bash 3.2 treats an empty array as unbound under `set -u`.
+exec .venv/bin/python -m app.brief --out "$OUT" ${ENV_ARGS[@]+"${ENV_ARGS[@]}"} "$@"
