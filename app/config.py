@@ -154,6 +154,23 @@ class Settings(BaseSettings):
     #: Keyword growth relevance checks (one Claude call per Find) per IST day.
     growth_daily_limit: int = Field(60, validation_alias="GROWTH_DAILY_LIMIT")
 
+    # ── Morning brief (app/brief). Read-only partner APIs; empty means "not configured". ──
+    shopify_shop: str = ""
+    shopify_client_id: str = ""
+    shopify_client_secret: str = ""
+    shiprocket_email: str = ""
+    shiprocket_password: str = ""
+    #: Header token for GET /brief/api/{day}. Empty keeps that route switched off (404).
+    brief_api_token: str = ""
+
+    @property
+    def shopify_configured(self) -> bool:
+        return bool(self.shopify_shop and self.shopify_client_id and self.shopify_client_secret)
+
+    @property
+    def shiprocket_configured(self) -> bool:
+        return bool(self.shiprocket_email and self.shiprocket_password)
+
     @property
     def assistant_configured(self) -> bool:
         return bool(self.bedrock_api_key)
