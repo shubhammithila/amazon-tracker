@@ -54,9 +54,44 @@ def test_stock_no_sales_no_flag():
     assert _sev(flags, "action") == [] and _sev(flags, "off") == []
 
 
+def test_stock_flex_placeholder_not_excess():
+    flags = stock_flags({"skus": [_sku(sku="1kg cs flex", fulfillable=999, units_30d=1)]}, [])
+    assert _sev(flags, "off") == [] and _sev(flags, "action") == []
+
+
+def test_stock_oos_with_flex_backup_is_off():
+    flags = stock_flags({"skus": [_sku(sku="1kg cs FBA", fulfillable=0, units_30d=50),
+                                  _sku(sku="1kg cs flex", fulfillable=999, units_30d=3)]}, [])
+    assert _sev(flags, "action") == []
+    offs = _sev(flags, "off")
+    assert len(offs) == 1 and "Flex" in offs[0].title
+
+
+def test_stock_tiny_seller_oos_ignored():
+    assert [f.severity for f in stock_flags({"skus": [_sku(fulfillable=0, units_30d=2)]}, [])] == ["fine"]
+
+
+def test_stock_duplicate_skus_same_asin_pooled():
+    flags = stock_flags({"skus": [_sku(sku="old FBA", fulfillable=0, units_30d=172),
+                                  _sku(sku="new FBA", fulfillable=200, units_30d=2)]}, [])
+    assert _sev(flags, "action") == []          # 200 units for ~174 a month = 34 days
+
+
+def test_stock_out_grouped_into_one_action():
+    skus = [_sku(sku=f"S{i}", asin=f"B0{i}", title=f"P{i}", fulfillable=0, units_30d=10 * (i + 1)) for i in range(3)]
+    actions = _sev(stock_flags({"skus": skus}, []), "action")
+    assert len(actions) == 1
+    assert actions[0].title.startswith("3 ") and "out of stock" in actions[0].title
+    assert actions[0].figure.index("P2") < actions[0].figure.index("P0")    # biggest seller first
+
+
+def test_stock_small_excess_not_flagged():
+    assert [f.severity for f in stock_flags({"skus": [_sku(fulfillable=27, units_30d=1)]}, [])] == ["fine"]
+
+
 def test_stock_watch_and_excess_are_off():
-    flags = stock_flags({"skus": [_sku(sku="W", fulfillable=90, units_30d=150),      # 18 days
-                                  _sku(sku="X", fulfillable=500, units_30d=30)]}, [])  # 500 days
+    flags = stock_flags({"skus": [_sku(sku="W", asin="BW", fulfillable=90, units_30d=150),      # 18 days
+                                  _sku(sku="X", asin="BX", fulfillable=500, units_30d=30)]}, [])  # 500 days
     offs = _sev(flags, "off")
     assert len(offs) == 2
 
@@ -115,22 +150,33 @@ def test_easy_ship_backlog_jump_is_off():
 def test_returns_rate_is_action():
     rows = [{"asin": "B01", "title": "Jau Sattu", "qty": 1, "reason": "UNWANTED_ITEM"},
             {"asin": "B01", "title": "Jau Sattu", "qty": 2, "reason": "NO_REASON_GIVEN"}]
-    actions = _sev(returns_flags({"rows": rows, "units_7d": {"B01": 20}}, []), "action")
+    actions = _sev(returns_flags({"rows": rows, "units_30d": {"B01": 86}}, []), "action")  # ~20 a week
     assert len(actions) == 1
-    assert "Jau Sattu" in actions[0].title
+    assert "Jau Sattu" in actions[0].figure
 
 
 def test_returns_bad_reason_is_off():
     rows = [{"asin": "B02", "title": "Makhana", "qty": 1, "reason": "DEFECTIVE"}]
-    flags = returns_flags({"rows": rows, "units_7d": {"B02": 50}}, [])
+    flags = returns_flags({"rows": rows, "units_30d": {"B02": 214}}, [])
     assert _sev(flags, "action") == []
     offs = _sev(flags, "off")
-    assert len(offs) == 1 and "B02" in offs[0].title
+    assert len(offs) == 1 and "B02" in offs[0].figure
 
 
 def test_single_return_on_small_seller_not_action():
     rows = [{"asin": "B03", "title": "Ragi", "qty": 1, "reason": "UNWANTED_ITEM"}]
-    assert _sev(returns_flags({"rows": rows, "units_7d": {"B03": 5}}, []), "action") == []
+    assert _sev(returns_flags({"rows": rows, "units_30d": {"B03": 21}}, []), "action") == []
+
+
+def test_returns_few_on_big_seller_not_action():
+    rows = [{"asin": "B04", "title": "Chana Sattu 1 kg", "qty": 4, "reason": "UNWANTED_ITEM"}]
+    assert _sev(returns_flags({"rows": rows, "units_30d": {"B04": 236}}, []), "action") == []   # 7% of ~55 a week
+
+
+def test_returns_grouped_into_one_action():
+    rows = [{"asin": a, "title": a, "qty": 3, "reason": "UNWANTED_ITEM"} for a in ("B05", "B06")]
+    actions = _sev(returns_flags({"rows": rows, "units_30d": {"B05": 30, "B06": 40}}, []), "action")
+    assert len(actions) == 1 and "2 products" in actions[0].title
 
 
 # ─── feedback ────────────────────────────────────────────────────────────────

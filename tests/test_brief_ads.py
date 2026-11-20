@@ -17,21 +17,14 @@ def fake_ads(monkeypatch):
         calls.append((start, end, daily, ad_product))
         if ad_product == "sp":
             return [
-                {"campaignId": 1, "campaignName": "Sattu Auto", "date": D, "cost": 100.0, "sales7d": 300.0},
+                {"campaignId": 1, "campaignName": "Sattu Auto", "date": D, "cost": 100.0, "sales7d": 300.0,
+                 "campaignBudgetAmount": 1000.0},
                 {"campaignId": 1, "campaignName": "Sattu Auto", "date": D, "cost": 50.0, "sales7d": 0.0},
                 {"campaignId": 2, "campaignName": "Rice Exact", "date": D, "cost": 20.0, "sales7d": 0.0},
             ]
         return [{"campaignId": 9, "campaignName": "Brand SB", "date": D, "cost": 70.0, "sales": 210.0}]
 
-    async def campaigns(client):
-        return [{"campaign_id": "1", "daily_budget": 1000.0}, {"campaign_id": "2", "daily_budget": None}]
-
-    async def sb_campaigns(client):
-        return [{"campaign_id": "9", "daily_budget": 500.0}]
-
     monkeypatch.setattr(ads_source, "fetch_targeting", fetch_targeting)
-    monkeypatch.setattr(ads_source, "fetch_campaigns", campaigns)
-    monkeypatch.setattr(ads_source, "fetch_sb_campaigns", sb_campaigns)
     return calls
 
 
@@ -57,3 +50,33 @@ async def test_ads_sb_failure_keeps_sp(fake_ads, monkeypatch):
     sec = await ads_source.ads(today=TODAY)
     assert sec["campaigns"] == []
     assert "SB" in sec["partial"]
+
+
+def test_campaign_report_request_shape():
+    from app.ads.reports import build_campaign_report_request
+
+    sp = build_campaign_report_request("2026-11-12", "2026-11-19")
+    cfg = sp["configuration"]
+    assert cfg["reportTypeId"] == "spCampaigns" and cfg["groupBy"] == ["campaign"]
+    assert cfg["timeUnit"] == "DAILY" and "date" in cfg["columns"] and "sales7d" in cfg["columns"]
+    assert "campaignBudgetAmount" in cfg["columns"]
+    sb = build_campaign_report_request("2026-11-12", "2026-11-19", ad_product="sb")["configuration"]
+    assert sb["reportTypeId"] == "sbCampaigns" and "sales" in sb["columns"]
+
+
+@pytest.mark.anyio
+async def test_ads_uses_campaign_reports_and_budget(monkeypatch):
+    calls = []
+
+    async def fetch_targeting(start, end, *, daily=False, ad_product="sp", sleep=None, report="targeting", **kw):
+        calls.append((ad_product, report))
+        if ad_product == "sp":
+            return [{"campaignId": 1, "campaignName": "Sattu Auto", "date": D, "cost": 150.0, "sales7d": 300.0,
+                     "campaignBudgetAmount": 1000.0}]
+        return []
+
+    monkeypatch.setattr(ads_source, "fetch_targeting", fetch_targeting)
+    sec = await ads_source.ads(today=TODAY)
+    assert calls == [("sp", "campaign"), ("sb", "campaign")]
+    assert sec["campaigns"][0]["daily_budget"] == 1000.0
+    assert "partial" not in sec

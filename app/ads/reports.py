@@ -163,6 +163,30 @@ def build_product_report_request(start: str, end: str) -> dict:
     }
 
 
+#: Campaign-grain daily reports, used by the morning brief (`app.brief.sources.ads`). Far smaller than
+#: targeting reports (one row per campaign per day), so they come back in minutes, not quarter-hours.
+CAMPAIGN_REPORT_COLUMNS = ("date", "campaignId", "campaignName", "cost", "sales7d", "campaignBudgetAmount")
+SB_CAMPAIGN_REPORT_COLUMNS = ("date", "campaignId", "campaignName", "cost", "sales", "campaignBudgetAmount")
+
+
+def build_campaign_report_request(start: str, end: str, *, ad_product: str = "sp") -> dict:
+    """Daily spend, sales and budget per campaign (spCampaigns / sbCampaigns)."""
+    is_sb = (ad_product or "sp").strip().lower() == "sb"
+    return {
+        "name": f"brief {'sb' if is_sb else 'sp'} campaigns {start}..{end}",
+        "startDate": start,
+        "endDate": end,
+        "configuration": {
+            "adProduct": SB_AD_PRODUCT if is_sb else AD_PRODUCT,
+            "groupBy": ["campaign"],
+            "columns": list(SB_CAMPAIGN_REPORT_COLUMNS if is_sb else CAMPAIGN_REPORT_COLUMNS),
+            "reportTypeId": "sbCampaigns" if is_sb else "spCampaigns",
+            "timeUnit": "DAILY",
+            "format": "GZIP_JSON",
+        },
+    }
+
+
 def build_report_request(start: str, end: str, *, daily: bool = False,
                          ad_product: str = "sp") -> dict:
     """The report body Amazon accepts. ONE function, so the shape is stated once.
@@ -274,7 +298,7 @@ async def fetch_targeting(
 
     sleep = sleep or asyncio.sleep
     # The product-ad and search-term reports are ALWAYS per day, so they are never collapsed below.
-    daily = daily or report in ("product", "search")
+    daily = daily or report in ("product", "search", "campaign")
     settings = get_settings()
     if not settings.ads_configured:
         raise AdsNotConfigured()
@@ -331,7 +355,8 @@ async def _one_report(client, start: str, end: str, *, daily: bool = False,
     head = _headers(token)
 
     body = json.dumps(
-        build_product_report_request(start, end) if report == "product"
+        build_campaign_report_request(start, end, ad_product=ad_product) if report == "campaign"
+        else build_product_report_request(start, end) if report == "product"
         else build_search_report_request(start, end, ad_product=ad_product) if report == "search"
         else build_report_request(start, end, daily=daily, ad_product=ad_product)
     )

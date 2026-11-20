@@ -10,6 +10,7 @@ whose data is present and that raised nothing returns a single ``fine`` flag, so
 """
 from __future__ import annotations
 
+import re
 from dataclasses import asdict, dataclass
 from datetime import date, timedelta
 from typing import Literal
@@ -211,10 +212,16 @@ COVER_WATCH_DAYS = 21
 COVER_EXCESS_DAYS = 120
 INBOUND_STUCK_DAYS = 10
 BACKLOG_JUMP = 1.5
+#: Both must hold for an action: at least RETURNS_QTY returns in 7 days AND above RETURNS_RATE of an
+#: average week's FBA sales (measured over 30 days, since returns lag the orders they come from).
 RETURNS_QTY = 3
 RETURNS_RATE = 0.08
-#: The rate path needs at least this many returns, so one return on a slow seller is not an action.
-RETURNS_RATE_MIN_QTY = 2
+#: Out-of-stock and low-cover flags need at least this many FBA units sold in 30 days.
+OOS_MIN_UNITS = 5
+#: Excess stock is only worth a flag when it is a real amount of stock.
+EXCESS_MIN_UNITS = 100
+#: Grouped flags list this many products, biggest first, then "and N more".
+LIST_MAX = 6
 RETURNS_BAD_REASONS = ("DEFECTIVE", "NOT_AS_DESCRIBED", "DAMAGED_BY_FC", "QUALITY_UNACCEPTABLE")
 ODR_MAX = 0.008
 LATE_MAX = 0.03
@@ -236,36 +243,80 @@ def _past(history: list[dict], area: str) -> list[dict]:
     return out
 
 
+def short_name(title: str | None, fallback: str = "") -> str:
+    """"MITHILA FOODS 1 Kg Bihari Jeera Chana Sattu (Roasted..." -> "1 Kg Bihari Jeera Chana Sattu"."""
+    t = (title or fallback or "").strip()
+    t = re.sub(r"^(MITHILA|HOWRAH)\s+FOODS\s+", "", t, flags=re.I)
+    t = re.split(r"\s[|(]\s?", t, maxsplit=1)[0].strip()
+    return (t[:45].rstrip() + "…") if len(t) > 46 else t
+
+
+def _listing(items: list[tuple[float, str]]) -> str:
+    items = sorted(items, key=lambda x: -x[0])
+    text = "; ".join(label for _, label in items[:LIST_MAX])
+    return text + (f"; and {len(items) - LIST_MAX} more" if len(items) > LIST_MAX else "")
+
+
+def _is_flex(sku: str | None) -> bool:
+    return "flex" in (sku or "").lower()
+
+
 def stock_flags(section: dict, history: list[dict]) -> list[Flag]:
+    """FBA stock per ASIN. Prime Flex SKUs are excluded from FBA stock (their quantity is a seller-set
+    placeholder, ~999) but count as a backup: an ASIN out of FBA stock that still sells via Flex is
+    "off", not "action". Several FBA SKUs of one ASIN are pooled."""
     skus = section.get("skus") or []
-    out: list[Flag] = []
+    by_asin: dict[str, dict] = {}
     for s in skus:
-        sold = int(s.get("units_30d") or 0)
-        if sold <= 0:
+        a = by_asin.setdefault(s.get("asin") or s.get("sku"), {"fba": [], "flex": []})
+        a["flex" if _is_flex(s.get("sku")) else "fba"].append(s)
+    oos, oos_flex, low, watch, excess = [], [], [], [], []
+    for asin, g in by_asin.items():
+        if not g["fba"]:
             continue
-        ful, inb = int(s.get("fulfillable") or 0), int(s.get("inbound") or 0)
-        name = f"{s.get('title') or s.get('asin')} ({s.get('sku')})"
+        ful = sum(int(x.get("fulfillable") or 0) for x in g["fba"])
+        inb = sum(int(x.get("inbound") or 0) for x in g["fba"])
+        sold = sum(int(x.get("units_30d") or 0) for x in g["fba"])
+        top = max(g["fba"], key=lambda x: int(x.get("units_30d") or 0))
+        name = short_name(top.get("title"), asin)
         if ful + inb <= 0:
-            out.append(Flag("stock", "action", f"{name} is out of stock", "0 fulfillable, 0 inbound",
-                            f"{sold} sold in 30 days", "selling product with no stock",
-                            "Send stock to Amazon now"))
+            if sold >= OOS_MIN_UNITS:
+                backup = any(int(x.get("fulfillable") or 0) > 0 for x in g["flex"])
+                (oos_flex if backup else oos).append((sold, f"{name} ({sold} sold/30d)"))
             continue
-        cover = int((ful + inb) / (sold / 30))
-        fig = f"{cover} days of cover ({ful} in stock, {inb} inbound)"
-        cmp_ = f"{sold} sold in 30 days"
-        if cover < COVER_ACTION_DAYS:
-            out.append(Flag("stock", "action", f"{name} runs out in about {cover} days", fig, cmp_,
-                            f"under {COVER_ACTION_DAYS} days of cover", "Create an FBA shipment"))
-        elif cover < COVER_WATCH_DAYS:
-            out.append(Flag("stock", "off", f"{name} getting low", fig, cmp_,
-                            f"under {COVER_WATCH_DAYS} days of cover", "Plan the next shipment this week"))
-        elif cover > COVER_EXCESS_DAYS and ful > 0:
-            out.append(Flag("stock", "off", f"{name} has excess stock", fig, cmp_,
-                            f"over {COVER_EXCESS_DAYS} days of cover", "Hold shipments; consider a deal"))
+        cover = int((ful + inb) / (sold / 30)) if sold else None
+        if cover is not None and sold >= OOS_MIN_UNITS and cover < COVER_ACTION_DAYS:
+            low.append((sold, f"{name} {cover} days ({ful} + {inb} inbound)"))
+        elif cover is not None and sold >= OOS_MIN_UNITS and cover < COVER_WATCH_DAYS:
+            watch.append((sold, f"{name} {cover} days"))
+        elif ful >= EXCESS_MIN_UNITS and (cover is None or cover > COVER_EXCESS_DAYS):
+            excess.append((ful, f"{name} {ful} units ({'no sales' if cover is None else f'{cover} days'})"))
+    out: list[Flag] = []
+
+    def n(items, word="product"):
+        return f"{len(items)} FBA {word}{'' if len(items) == 1 else 's'}"
+
+    if oos:
+        out.append(Flag("stock", "action", f"{n(oos)} out of stock", _listing(oos), "no stock and nothing inbound",
+                        "selling products with no FBA stock", "Create FBA shipments for these"))
+    if low:
+        out.append(Flag("stock", "action", f"{n(low)} run out within {COVER_ACTION_DAYS} days", _listing(low),
+                        "days of cover = (stock + inbound) / 30-day sales", f"under {COVER_ACTION_DAYS} days",
+                        "Create FBA shipments for these"))
+    if oos_flex:
+        out.append(Flag("stock", "off", f"{n(oos_flex)} out of FBA stock, selling via Flex", _listing(oos_flex),
+                        "Flex offer still has stock", "FBA offer is out; Prime badge may depend on Flex",
+                        "Send FBA stock when convenient"))
+    if watch:
+        out.append(Flag("stock", "off", f"{n(watch)} getting low", _listing(watch), "",
+                        f"{COVER_ACTION_DAYS}–{COVER_WATCH_DAYS} days of cover", "Plan the next shipment this week"))
+    if excess:
+        out.append(Flag("stock", "off", f"{n(excess)} with excess stock", _listing(excess), "",
+                        f"over {COVER_EXCESS_DAYS} days of cover", "Hold shipments; consider a deal"))
     if out or not skus:
         return out
-    return [Flag("stock", "fine", "FBA stock", f"{len(skus)} SKUs", "30-day sales",
-                 f"all selling SKUs have {COVER_WATCH_DAYS}+ days of cover")]
+    return [Flag("stock", "fine", "FBA stock", f"{sum(1 for g in by_asin.values() if g['fba'])} products", "",
+                 f"all selling products have {COVER_WATCH_DAYS}+ days of cover")]
 
 
 def inbound_flags(section: dict, history: list[dict]) -> list[Flag]:
@@ -332,27 +383,34 @@ def easy_ship_flags(section: dict, history: list[dict]) -> list[Flag]:
 
 def returns_flags(section: dict, history: list[dict]) -> list[Flag]:
     rows = section.get("rows") or []
-    units = section.get("units_7d") or {}
+    units = section.get("units_30d") or {}
     by_asin: dict[str, dict] = {}
     for r in rows:
-        a = by_asin.setdefault(r.get("asin"), {"qty": 0, "title": r.get("title") or r.get("asin"), "bad": set()})
+        a = by_asin.setdefault(r.get("asin"), {"qty": 0, "title": r.get("title"), "bad": set()})
         a["qty"] += int(r.get("qty") or 0)
         reason = (r.get("reason") or "").upper()
         if reason in RETURNS_BAD_REASONS:
             a["bad"].add(reason)
-    out: list[Flag] = []
+    high, bad = [], []
     for asin, a in by_asin.items():
-        sold = int(units.get(asin) or 0)
-        rate = a["qty"] / sold if sold else None
-        rate_txt = f"{rate * 100:.0f}% of {sold} sold" if rate is not None else "no sales in the same 7 days"
-        if a["qty"] >= RETURNS_QTY or (rate is not None and rate > RETURNS_RATE and a["qty"] >= RETURNS_RATE_MIN_QTY):
-            out.append(Flag("returns", "action", f"{a['title']} ({asin}): {a['qty']} returns this week",
-                            f"{a['qty']} returns in 7 days", rate_txt, "return count or rate above limit",
-                            "Read the return comments; check the batch and packaging"))
+        weekly = int(units.get(asin) or 0) * 7 / 30
+        rate = a["qty"] / weekly if weekly else None
+        name = short_name(a["title"], asin)
+        if a["qty"] >= RETURNS_QTY and (rate is None or rate > RETURNS_RATE):
+            pct = f"{rate * 100:.0f}% of a week's sales" if rate is not None else "no FBA sales in 30 days"
+            high.append((a["qty"], f"{name} ({asin}) {a['qty']} returns, {pct}"))
         if a["bad"]:
-            out.append(Flag("returns", "off", f"{a['title']} ({asin}) returned as {', '.join(sorted(a['bad'])).lower()}",
-                            f"{a['qty']} returns in 7 days", rate_txt, "quality-type return reason",
-                            "Check the batch for quality issues"))
+            bad.append((a["qty"], f"{name} ({asin}): {', '.join(sorted(a['bad'])).lower().replace('_', ' ')}"))
+    out: list[Flag] = []
+    if high:
+        out.append(Flag("returns", "action", f"{len(high)} product{'' if len(high) == 1 else 's'} with high returns this week",
+                        _listing(high), "returns in 7 days vs an average week's FBA sales",
+                        f"{RETURNS_QTY}+ returns and over {RETURNS_RATE * 100:g}% of weekly sales",
+                        "Read the return comments; check the batch and packaging"))
+    if bad:
+        out.append(Flag("returns", "off", f"{len(bad)} product{'' if len(bad) == 1 else 's'} returned for quality reasons",
+                        _listing(bad), "last 7 days", "defective / not as described / damaged returns",
+                        "Check the batch for quality issues"))
     if out:
         return out
     return [Flag("returns", "fine", "Returns", f"{sum(a['qty'] for a in by_asin.values())} in 7 days", "",

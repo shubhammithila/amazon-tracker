@@ -20,7 +20,6 @@ FEEDBACK_REPORT = "GET_SELLER_FEEDBACK_DATA"
 HEALTH_REPORT = "GET_V2_SELLER_PERFORMANCE_REPORT"
 SUPPRESSED_REPORT = "GET_MERCHANTS_LISTINGS_FYP_REPORT"
 INBOUND_STATUSES = "WORKING,SHIPPED,RECEIVING,IN_TRANSIT,DELIVERED,CHECKED_IN,ERROR"
-UNSHIPPED = {"Unshipped", "PartiallyShipped"}
 
 
 def _market() -> str:
@@ -79,7 +78,7 @@ def fba_units_by_sku(rows: list[dict], *, since: str) -> dict[str, int]:
     return out
 
 
-def _fba_units_by_asin(rows, since):
+def fba_units_by_asin(rows: list[dict], *, since: str) -> dict[str, int]:
     out: dict[str, int] = {}
     for r, day, qty in _live(rows):
         if r.get("fulfillment-channel") == "Amazon" and day >= since:
@@ -153,17 +152,29 @@ async def inbound(*, client, today: date, sleep=asyncio.sleep) -> dict:
 
 
 async def easy_ship(*, client, today: date, sleep=asyncio.sleep, now: datetime | None = None) -> dict:
-    from app.orders.spapi_orders import fetch_easy_ship_orders
+    """Unshipped MFN (Easy Ship / self-ship) orders from the last 14 days.
 
-    orders, _warnings = await fetch_easy_ship_orders(sleep=sleep)
+    Queried directly by order status: `fetch_easy_ship_orders` pages oldest-first and stops at 10
+    pages, so on this account it never reaches today's unshipped orders (measured 20 Nov: 1,005
+    delivered orders read, 0 of the 84 unshipped)."""
+    params = {"MarketplaceIds": _market(), "OrderStatuses": "Unshipped,PartiallyShipped",
+              "FulfillmentChannels": "MFN", "MaxResultsPerPage": 100,
+              "CreatedAfter": ist.utc_instant(today - timedelta(days=14))}
     out = []
-    for o in orders:
-        if o.get("status") not in UNSHIPPED:
-            continue
-        ship_by = o.get("latest_ship_date_utc")
-        if isinstance(ship_by, datetime):
-            ship_by = (ship_by if ship_by.tzinfo else ship_by.replace(tzinfo=timezone.utc)).isoformat()
-        out.append({"id": o.get("amazon_order_id"), "latest_ship_date_utc": ship_by, "status": o.get("status")})
+    for page in range(10):
+        body = await spapi._get("/orders/v0/orders", params, client=client)
+        pay = body.get("payload") or {}
+        for o in pay.get("Orders") or []:
+            ship_by = o.get("LatestShipDate")
+            if ship_by:
+                ship_by = datetime.fromisoformat(ship_by.replace("Z", "+00:00")).isoformat()
+            out.append({"id": o.get("AmazonOrderId"), "latest_ship_date_utc": ship_by,
+                        "status": o.get("OrderStatus"), "easyship_status": o.get("EasyShipShipmentStatus")})
+        token = pay.get("NextToken")
+        if not token:
+            break
+        params = {"MarketplaceIds": _market(), "NextToken": token}
+        await sleep(22.5)   # getOrders: one call per ~22 s once the burst is spent
     return {"orders": out, "now_utc": (now or datetime.now(timezone.utc)).isoformat()}
 
 
@@ -174,9 +185,10 @@ async def returns(*, client, today: date, sleep=asyncio.sleep, rows=None) -> dic
     rows = rows if rows is not None else await orders_rows(client=client, today=today, sleep=sleep)
     start = today - timedelta(days=7)
     raw = await fetch_report(RETURNS_REPORT, start, today - timedelta(days=1), client=client, sleep=sleep)
+    since = (today - timedelta(days=30)).isoformat()
     out = [{"asin": r.get("asin"), "title": (r.get("product-name") or "")[:60], "qty": int(r.get("quantity") or 0),
             "reason": r.get("reason") or ""} for r in raw]
-    return {"rows": out, "units_7d": _fba_units_by_asin(rows, start.isoformat())}
+    return {"rows": out, "units_30d": fba_units_by_asin(rows, since=since)}
 
 
 def _feedback_date(s: str) -> str | None:

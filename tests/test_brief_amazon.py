@@ -138,3 +138,36 @@ def test_feedback_rows_drop_email_and_parse_dates():
     rows = amazon.feedback_rows(raw)
     assert rows == [{"order_id": "402-1", "date": "2026-11-19", "rating": 1, "comment": "late"}]
     assert "x@example.com" not in json.dumps(rows)
+
+
+@pytest.mark.anyio
+async def test_easy_ship_reads_unshipped_mfn_orders(monkeypatch):
+    seen = []
+
+    async def get(path, params=None, client=None):
+        seen.append((path, dict(params or {})))
+        return {"payload": {"Orders": [
+            {"AmazonOrderId": "171-1", "OrderStatus": "Unshipped", "LatestShipDate": "2026-11-19T18:29:59Z",
+             "EasyShipShipmentStatus": "PendingSchedule"},
+            {"AmazonOrderId": "171-2", "OrderStatus": "Unshipped", "LatestShipDate": "2026-11-21T18:29:59Z",
+             "EasyShipShipmentStatus": "PendingPickUp"},
+        ]}}
+
+    monkeypatch.setattr(spapi, "_get", get)
+    from datetime import datetime, timezone
+    sec = await amazon.easy_ship(client=None, today=TODAY, sleep=_nosleep,
+                                 now=datetime(2026, 11, 20, 4, 0, tzinfo=timezone.utc))
+    path, params = seen[0]
+    assert path == "/orders/v0/orders"
+    assert params["OrderStatuses"] == "Unshipped,PartiallyShipped" and params["FulfillmentChannels"] == "MFN"
+    assert [o["id"] for o in sec["orders"]] == ["171-1", "171-2"]
+    assert sec["orders"][0]["latest_ship_date_utc"] == "2026-11-19T18:29:59+00:00"
+    assert sec["now_utc"] == "2026-11-20T04:00:00+00:00"
+
+
+def test_returns_units_are_fba_30_days():
+    rows = [{"amazon-order-id": "1", "purchase-date": "2026-10-25T04:00:00+00:00", "order-status": "Shipped",
+             "fulfillment-channel": "Amazon", "sku": "S1", "asin": "B01", "quantity": "2", "product-name": "x"},
+            {"amazon-order-id": "2", "purchase-date": "2026-11-18T04:00:00+00:00", "order-status": "Shipped",
+             "fulfillment-channel": "Merchant", "sku": "S1", "asin": "B01", "quantity": "5", "product-name": "x"}]
+    assert amazon.fba_units_by_asin(rows, since="2026-10-21") == {"B01": 2}
