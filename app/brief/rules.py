@@ -200,3 +200,292 @@ def ads_flags(section: dict) -> list[Flag]:
         return out
     roas = f"ROAS {tot_sales / tot_cost:.2f}" if tot_cost else "no spend"
     return [Flag("ads", "fine", "Ads", f"{format_inr(tot_cost)} spent yesterday, {roas}", "7 days", "no waste or jumps")]
+
+
+# ═══ operations ══════════════════════════════════════════════════════════════
+# Each takes (section, history): history is earlier snapshots, newest first, each
+# {"date": "YYYY-MM-DD", "sections": {...}}.
+
+COVER_ACTION_DAYS = 14
+COVER_WATCH_DAYS = 21
+COVER_EXCESS_DAYS = 120
+INBOUND_STUCK_DAYS = 10
+BACKLOG_JUMP = 1.5
+RETURNS_QTY = 3
+RETURNS_RATE = 0.08
+#: The rate path needs at least this many returns, so one return on a slow seller is not an action.
+RETURNS_RATE_MIN_QTY = 2
+RETURNS_BAD_REASONS = ("DEFECTIVE", "NOT_AS_DESCRIBED", "DAMAGED_BY_FC", "QUALITY_UNACCEPTABLE")
+ODR_MAX = 0.008
+LATE_MAX = 0.03
+CANCEL_MAX = 0.02
+VTR_MIN = 0.97
+SHOPIFY_DROP = 0.30
+FEEDBACK_FIRST_RUN_DAYS = 2
+SHIPROCKET_RTO_JUMP = 1.5
+SHIPROCKET_RTO_MIN = 2
+
+
+def _past(history: list[dict], area: str) -> list[dict]:
+    """The given area's section from each earlier snapshot that has it without an error."""
+    out = []
+    for snap in history:
+        sec = (snap.get("sections") or {}).get(area)
+        if sec and "error" not in sec:
+            out.append(sec)
+    return out
+
+
+def stock_flags(section: dict, history: list[dict]) -> list[Flag]:
+    skus = section.get("skus") or []
+    out: list[Flag] = []
+    for s in skus:
+        sold = int(s.get("units_30d") or 0)
+        if sold <= 0:
+            continue
+        ful, inb = int(s.get("fulfillable") or 0), int(s.get("inbound") or 0)
+        name = f"{s.get('title') or s.get('asin')} ({s.get('sku')})"
+        if ful + inb <= 0:
+            out.append(Flag("stock", "action", f"{name} is out of stock", "0 fulfillable, 0 inbound",
+                            f"{sold} sold in 30 days", "selling product with no stock",
+                            "Send stock to Amazon now"))
+            continue
+        cover = int((ful + inb) / (sold / 30))
+        fig = f"{cover} days of cover ({ful} in stock, {inb} inbound)"
+        cmp_ = f"{sold} sold in 30 days"
+        if cover < COVER_ACTION_DAYS:
+            out.append(Flag("stock", "action", f"{name} runs out in about {cover} days", fig, cmp_,
+                            f"under {COVER_ACTION_DAYS} days of cover", "Create an FBA shipment"))
+        elif cover < COVER_WATCH_DAYS:
+            out.append(Flag("stock", "off", f"{name} getting low", fig, cmp_,
+                            f"under {COVER_WATCH_DAYS} days of cover", "Plan the next shipment this week"))
+        elif cover > COVER_EXCESS_DAYS and ful > 0:
+            out.append(Flag("stock", "off", f"{name} has excess stock", fig, cmp_,
+                            f"over {COVER_EXCESS_DAYS} days of cover", "Hold shipments; consider a deal"))
+    if out or not skus:
+        return out
+    return [Flag("stock", "fine", "FBA stock", f"{len(skus)} SKUs", "30-day sales",
+                 f"all selling SKUs have {COVER_WATCH_DAYS}+ days of cover")]
+
+
+def inbound_flags(section: dict, history: list[dict]) -> list[Flag]:
+    ships = section.get("shipments") or []
+    past = _past(history, "inbound")
+    out: list[Flag] = []
+    for s in ships:
+        sid, status = s.get("id"), (s.get("status") or "").upper()
+        name = f"{s.get('name') or sid} ({sid})"
+        if status == "ERROR":
+            out.append(Flag("inbound", "action", f"Inbound {name} is in error", "status ERROR", "",
+                            "Amazon flagged a problem with this shipment", "Open it in Send to Amazon and fix it"))
+        elif status == "SHIPPED":
+            # Days stuck = consecutive earlier snapshots that also had it SHIPPED. A day the brief
+            # did not run breaks the run, so this can undercount; it never overcounts.
+            age = 0
+            for sec in past:
+                if any(x.get("id") == sid and (x.get("status") or "").upper() == "SHIPPED"
+                       for x in sec.get("shipments") or []):
+                    age += 1
+                else:
+                    break
+            if age > INBOUND_STUCK_DAYS:
+                out.append(Flag("inbound", "action", f"Inbound {name} shipped {age} days ago, not yet receiving",
+                                f"SHIPPED for {age} days", f"usual: receiving within {INBOUND_STUCK_DAYS} days",
+                                "possibly stuck in transit or at the FC", "Check the carrier tracking or open a case"))
+    if out or not ships:
+        return out
+    return [Flag("inbound", "fine", "Inbound shipments", f"{len(ships)} open", "", "none stuck or in error")]
+
+
+def easy_ship_flags(section: dict, history: list[dict]) -> list[Flag]:
+    from datetime import datetime
+
+    orders = section.get("orders") or []
+    now = datetime.fromisoformat(section["now_utc"]) if section.get("now_utc") else None
+    overdue = due = 0
+    if now:
+        for o in orders:
+            ts = o.get("latest_ship_date_utc")
+            if not ts:
+                continue
+            when = datetime.fromisoformat(ts)
+            if when < now:
+                overdue += 1
+            elif (when - now).total_seconds() <= 24 * 3600:
+                due += 1
+    out: list[Flag] = []
+    if overdue or due:
+        out.append(Flag("easy_ship", "action", "Easy Ship orders to ship today",
+                        f"{overdue} past ship-by, {due} due within 24 h, {len(orders)} unshipped in all",
+                        "", "late shipments hurt the late shipment rate", "Pack and hand over today"))
+    past = [len(sec.get("orders") or []) for sec in _past(history, "easy_ship")[:7]]
+    if past:
+        avg = sum(past) / len(past)
+        if avg > 0 and len(orders) > BACKLOG_JUMP * avg:
+            out.append(Flag("easy_ship", "off", "Easy Ship backlog building up", f"{len(orders)} unshipped",
+                            f"7-day average {avg:.0f}", f"over {BACKLOG_JUMP:g}× the usual backlog",
+                            "Check packing capacity and stuck orders"))
+    if out:
+        return out
+    return [Flag("easy_ship", "fine", "Easy Ship", f"{len(orders)} unshipped", "", "nothing overdue")]
+
+
+def returns_flags(section: dict, history: list[dict]) -> list[Flag]:
+    rows = section.get("rows") or []
+    units = section.get("units_7d") or {}
+    by_asin: dict[str, dict] = {}
+    for r in rows:
+        a = by_asin.setdefault(r.get("asin"), {"qty": 0, "title": r.get("title") or r.get("asin"), "bad": set()})
+        a["qty"] += int(r.get("qty") or 0)
+        reason = (r.get("reason") or "").upper()
+        if reason in RETURNS_BAD_REASONS:
+            a["bad"].add(reason)
+    out: list[Flag] = []
+    for asin, a in by_asin.items():
+        sold = int(units.get(asin) or 0)
+        rate = a["qty"] / sold if sold else None
+        rate_txt = f"{rate * 100:.0f}% of {sold} sold" if rate is not None else "no sales in the same 7 days"
+        if a["qty"] >= RETURNS_QTY or (rate is not None and rate > RETURNS_RATE and a["qty"] >= RETURNS_RATE_MIN_QTY):
+            out.append(Flag("returns", "action", f"{a['title']} ({asin}): {a['qty']} returns this week",
+                            f"{a['qty']} returns in 7 days", rate_txt, "return count or rate above limit",
+                            "Read the return comments; check the batch and packaging"))
+        if a["bad"]:
+            out.append(Flag("returns", "off", f"{a['title']} ({asin}) returned as {', '.join(sorted(a['bad'])).lower()}",
+                            f"{a['qty']} returns in 7 days", rate_txt, "quality-type return reason",
+                            "Check the batch for quality issues"))
+    if out:
+        return out
+    return [Flag("returns", "fine", "Returns", f"{sum(a['qty'] for a in by_asin.values())} in 7 days", "",
+                 "no product above the return limits")]
+
+
+def feedback_flags(section: dict, history: list[dict]) -> list[Flag]:
+    rows = [r for r in section.get("rows") or [] if int(r.get("rating") or 5) <= 2]
+    past = _past(history, "feedback")
+    if past:
+        seen = {r.get("order_id") for sec in past for r in sec.get("rows") or []}
+        new = [r for r in rows if r.get("order_id") not in seen]
+    else:
+        as_of = section.get("as_of") or max((r.get("date") for r in section.get("rows") or []), default=None)
+        if not as_of:
+            return []
+        cutoff = (_day(as_of) - timedelta(days=FEEDBACK_FIRST_RUN_DAYS)).isoformat()
+        new = [r for r in rows if (r.get("date") or "") >= cutoff]
+    out = [Flag("feedback", "action", f"New {r.get('rating')}★ seller feedback on order {r.get('order_id')}",
+                f"{r.get('rating')}★ on {r.get('date')}", (r.get("comment") or "")[:120],
+                "negative feedback lowers the feedback rating",
+                "Reply to the buyer; request removal if it is about the product or delivery by Amazon")
+           for r in new]
+    if out:
+        return out
+    return [Flag("feedback", "fine", "Seller feedback", "no new 1–2★", "", "nothing new")]
+
+
+def health_flags(section: dict, history: list[dict]) -> list[Flag]:
+    out: list[Flag] = []
+
+    def rate(key, label, limit, worse_if_above=True):
+        v = section.get(key)
+        if v is None:
+            return
+        bad = v >= limit if worse_if_above else v < limit
+        if bad:
+            sev = "action" if worse_if_above else "off"
+            out.append(Flag("health", sev, f"{label} {v * 100:.2f}%", f"{v * 100:.2f}%",
+                            f"limit {limit * 100:g}%", f"{label} outside Amazon's target",
+                            "Open Account Health and fix the orders behind it"))
+
+    rate("odr", "Order defect rate", ODR_MAX)
+    rate("late_shipment", "Late shipment rate", LATE_MAX)
+    rate("cancellation", "Cancellation rate", CANCEL_MAX)
+    rate("valid_tracking", "Valid tracking rate", VTR_MIN, worse_if_above=False)
+    past = _past(history, "health")
+    before = (past[0].get("violations") or {}) if past else {}
+    for name, count in (section.get("violations") or {}).items():
+        if int(count or 0) > int(before.get(name) or 0):
+            out.append(Flag("health", "action", f"New policy issue: {name}", f"{count} open",
+                            f"{int(before.get(name) or 0)} before", "a new Account Health violation",
+                            "Open Account Health and respond"))
+    if out:
+        return out
+    return [Flag("health", "fine", "Account health", "all metrics within target", "", "")]
+
+
+def listings_flags(section: dict, history: list[dict]) -> list[Flag]:
+    rows = section.get("suppressed") or []
+    if not rows:
+        return [Flag("listings", "fine", "Listings", "none suppressed", "", "")]
+    names = ", ".join(f"{r.get('sku')} ({r.get('reason') or 'no reason given'})" for r in rows[:5])
+    return [Flag("listings", "action", "Suppressed listings", f"{len(rows)} suppressed", names,
+                 "suppressed listings cannot sell", "Fix them in Manage All Inventory → Suppressed")]
+
+
+def shiprocket_flags(section: dict, history: list[dict]) -> list[Flag]:
+    out: list[Flag] = []
+    un = section.get("unassigned_24h") or []
+    pend = section.get("pickup_pending_48h") or []
+    ndr = int(section.get("ndr_open") or 0)
+    if un:
+        out.append(Flag("shiprocket", "action", "Shiprocket orders with no courier", f"{len(un)} unassigned over 24 h",
+                        ", ".join(map(str, un[:8])), "orders waiting without a courier", "Assign a courier"))
+    if pend:
+        out.append(Flag("shiprocket", "action", "Shiprocket pickups not done", f"{len(pend)} pending over 48 h",
+                        ", ".join(map(str, pend[:8])), "courier hasn't picked up", "Escalate the pickup or reassign"))
+    if ndr:
+        out.append(Flag("shiprocket", "action", "Shiprocket NDRs open", f"{ndr} open", "",
+                        "failed deliveries waiting for a decision", "Re-attempt or confirm RTO"))
+    rto_y, avg = int(section.get("rto_y") or 0), float(section.get("rto_7d_avg") or 0)
+    if rto_y >= SHIPROCKET_RTO_MIN and rto_y > SHIPROCKET_RTO_JUMP * avg:
+        out.append(Flag("shiprocket", "off", "More RTOs than usual", f"{rto_y} yesterday", f"7-day average {avg:.1f}",
+                        "returns to origin rising", "Check which courier and pincodes"))
+    if out:
+        return out
+    return [Flag("shiprocket", "fine", "Shiprocket", "no stuck orders", "", "")]
+
+
+def shopify_flags(section: dict, history: list[dict]) -> list[Flag]:
+    out: list[Flag] = []
+    days = sorted(section.get("days") or [], key=lambda d: d["date"])
+    if len(days) >= 2:
+        y = float(days[-1].get("revenue") or 0)
+        prev = [float(d.get("revenue") or 0) for d in days[-8:-1]]
+        avg = sum(prev) / len(prev)
+        if avg > 0 and (y - avg) / avg <= -SHOPIFY_DROP:
+            out.append(Flag("shopify", "off", f"Shopify sales down {_pct((y - avg) / avg)}", f"{format_inr(y)} yesterday",
+                            f"7-day average {format_inr(avg)}", f"over {_pct(SHOPIFY_DROP)} below average",
+                            "Check Meta ads delivery and out-of-stock products"))
+    for p in section.get("oos_with_sales") or []:
+        out.append(Flag("shopify", "action", f"{p.get('title')} out of stock on Shopify", "0 in stock",
+                        f"{p.get('units_30d')} sold in 30 days", "selling product unavailable", "Restock it on Shopify"))
+    if out or not days:
+        return out
+    return [Flag("shopify", "fine", "Shopify", f"{format_inr(float(days[-1].get('revenue') or 0))} yesterday", "", "")]
+
+
+AREAS = ("sales", "asins", "stock", "inbound", "easy_ship", "ads", "returns", "feedback", "health",
+         "listings", "shiprocket", "shopify")
+AREA_NAMES = {"sales": "Sales", "asins": "Top ASINs", "stock": "FBA stock", "inbound": "Inbound shipments",
+              "easy_ship": "Easy Ship", "ads": "Ads", "returns": "Returns", "feedback": "Seller feedback",
+              "health": "Account health", "listings": "Listings", "shiprocket": "Shiprocket", "shopify": "Shopify"}
+_RULES = {
+    "sales": lambda s, h: sales_flags(s), "asins": lambda s, h: asin_flags(s), "ads": lambda s, h: ads_flags(s),
+    "stock": stock_flags, "inbound": inbound_flags, "easy_ship": easy_ship_flags, "returns": returns_flags,
+    "feedback": feedback_flags, "health": health_flags, "listings": listings_flags,
+    "shiprocket": shiprocket_flags, "shopify": shopify_flags,
+}
+_RANK = {"action": 0, "off": 1, "fine": 2}
+
+
+def evaluate(snapshot: dict, history: list[dict]) -> list[Flag]:
+    """Every area's flags, actions first, then off, then fine; area order kept within each."""
+    sections = snapshot.get("sections") or {}
+    flags: list[Flag] = []
+    for area in AREAS:
+        sec = sections.get(area)
+        if sec is None:
+            continue
+        if "error" in sec:
+            flags.append(Flag(area, "off", f"{AREA_NAMES[area]}: couldn't fetch", "", "", str(sec["error"])))
+            continue
+        flags.extend(_RULES[area](sec, history))
+    return sorted(flags, key=lambda f: _RANK[f.severity])
