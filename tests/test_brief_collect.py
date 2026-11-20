@@ -35,8 +35,8 @@ async def test_collect_times_out_slow_source(monkeypatch):
     async def slow():
         await asyncio.sleep(1)
 
-    snap = await collect_mod.collect(TODAY, sources={"ads": slow})
-    assert snap["sections"]["ads"]["error"].startswith("TimeoutError")
+    snap = await collect_mod.collect(TODAY, sources={"feedback": slow})
+    assert snap["sections"]["feedback"]["error"].startswith("TimeoutError")
 
 
 def test_history_one_entry_per_day(tmp_path):
@@ -94,3 +94,19 @@ def test_cli_exit_2_when_everything_fails(tmp_path, monkeypatch):
 
     monkeypatch.setattr(collect_mod, "live_sources", lambda today, **kw: {"sales": bad, "ads": bad})
     assert main(["--out", str(tmp_path)]) == 2
+
+
+@pytest.mark.anyio
+async def test_collect_per_area_timeout(monkeypatch):
+    import asyncio
+
+    monkeypatch.setattr(collect_mod, "SOURCE_TIMEOUT", 0.01)
+    monkeypatch.setattr(collect_mod, "SOURCE_TIMEOUTS", {"ads": 1})
+
+    async def slowish():
+        await asyncio.sleep(0.05)
+        return {"ok": True}
+
+    snap = await collect_mod.collect(TODAY, sources={"ads": slowish, "sales": slowish})
+    assert snap["sections"]["ads"] == {"ok": True}
+    assert snap["sections"]["sales"]["error"].startswith("TimeoutError")

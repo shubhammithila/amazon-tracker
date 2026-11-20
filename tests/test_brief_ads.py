@@ -80,3 +80,21 @@ async def test_ads_uses_campaign_reports_and_budget(monkeypatch):
     assert calls == [("sp", "campaign"), ("sb", "campaign")]
     assert sec["campaigns"][0]["daily_budget"] == 1000.0
     assert "partial" not in sec
+
+
+@pytest.mark.anyio
+async def test_ads_runs_sp_and_sb_concurrently(monkeypatch):
+    import asyncio
+
+    sb_started = asyncio.Event()
+
+    async def fetch_targeting(start, end, *, ad_product="sp", **kw):
+        if ad_product == "sp":
+            await asyncio.wait_for(sb_started.wait(), 1)   # deadlocks (times out) if run one after the other
+            return []
+        sb_started.set()
+        return []
+
+    monkeypatch.setattr(ads_source, "fetch_targeting", fetch_targeting)
+    sec = await ads_source.ads(today=TODAY)
+    assert sec == {"campaigns": []}

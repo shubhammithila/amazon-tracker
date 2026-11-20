@@ -12,6 +12,8 @@ from typing import Awaitable, Callable
 import httpx
 
 SOURCE_TIMEOUT = 900  # seconds; a report queued behind others has taken 10+ minutes
+#: Per-area overrides. Ads reports sit ~15–17 minutes in Amazon's queue (measured 20 Nov 2026).
+SOURCE_TIMEOUTS = {"ads": 2700}
 
 Source = Callable[[], Awaitable[dict]]
 
@@ -21,11 +23,11 @@ def _error(exc: BaseException) -> str:
     return f"{type(exc).__name__}: {msg[:200]}" if msg else type(exc).__name__
 
 
-async def _run(fn: Source) -> dict:
+async def _run(fn: Source, timeout: float) -> dict:
     try:
-        return await asyncio.wait_for(fn(), SOURCE_TIMEOUT)
+        return await asyncio.wait_for(fn(), timeout)
     except asyncio.TimeoutError:
-        return {"error": f"TimeoutError: no answer within {SOURCE_TIMEOUT} s"}
+        return {"error": f"TimeoutError: no answer within {timeout:g} s"}
     except Exception as exc:  # noqa: BLE001 - isolation is the point
         return {"error": _error(exc)}
 
@@ -88,5 +90,5 @@ async def collect(today: date, *, sources: dict[str, Source] | None = None,
 
 async def _gather(today: date, sources: dict[str, Source]) -> dict:
     names = list(sources)
-    results = await asyncio.gather(*(_run(sources[n]) for n in names))
+    results = await asyncio.gather(*(_run(sources[n], SOURCE_TIMEOUTS.get(n, SOURCE_TIMEOUT)) for n in names))
     return {"date": today.isoformat(), "sections": dict(zip(names, results))}

@@ -33,11 +33,19 @@ async def ads(*, today: date, sleep=asyncio.sleep) -> dict:
     end = (today - timedelta(days=1)).isoformat()
     camps: dict[str, dict] = {}
     partial = []
-    _sum(await fetch_targeting(start, end, daily=True, ad_product="sp", sleep=sleep, report="campaign"), "SP", camps)
-    try:
-        _sum(await fetch_targeting(start, end, daily=True, ad_product="sb", sleep=sleep, report="campaign"), "SB", camps)
-    except Exception as exc:  # noqa: BLE001 - SB is optional; SP figures still stand
-        partial.append(f"SB report failed: {type(exc).__name__}")
+    # Concurrent: each report waits ~15 minutes in Amazon's queue however small it is (measured
+    # 20 Nov: 93 SP rows took 17 min, 40 SB rows 15 min), so one after the other cost 32 minutes.
+    async def sb():
+        try:
+            return await fetch_targeting(start, end, daily=True, ad_product="sb", sleep=sleep, report="campaign")
+        except Exception as exc:  # noqa: BLE001 - SB is optional; SP figures still stand
+            partial.append(f"SB report failed: {type(exc).__name__}")
+            return []
+
+    sp_rows, sb_rows = await asyncio.gather(
+        fetch_targeting(start, end, daily=True, ad_product="sp", sleep=sleep, report="campaign"), sb())
+    _sum(sp_rows, "SP", camps)
+    _sum(sb_rows, "SB", camps)
     out = {"campaigns": list(camps.values())}
     if partial:
         out["partial"] = "; ".join(partial)
