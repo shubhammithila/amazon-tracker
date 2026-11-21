@@ -114,3 +114,14 @@ async def test_partners_not_configured_raise(no_creds):
             await sr.shiprocket(client=c, now_utc=NOW)
         with pytest.raises(RuntimeError, match="not configured"):
             await sh.shopify(client=c, today=TODAY)
+
+
+@pytest.mark.anyio
+async def test_shiprocket_pickup_age_counts_from_awb_assignment(creds):
+    old_order_new_awb = _sr_order("5127", "PICKUP SCHEDULED", "18 Nov 2026, 06:56 AM", awb="19041981071813")
+    old_order_new_awb["shipments"][0]["awb_assign_date"] = "2026-11-20 07:30:00"   # booked 2 h before NOW
+    stale = _sr_order("5003", "PICKUP SCHEDULED", "15 Nov 2026, 10:00 AM", awb="1904")
+    stale["shipments"][0]["awb_assign_date"] = "2026-11-17 10:00:00"              # booked 3 days before NOW
+    async with httpx.AsyncClient(transport=httpx.MockTransport(_sr_handler([old_order_new_awb, stale]))) as c:
+        sec = await sr.shiprocket(client=c, now_utc=NOW)
+    assert sec["pickup_pending_48h"] == ["5003"]

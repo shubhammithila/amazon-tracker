@@ -35,11 +35,15 @@ def _when(value) -> datetime | None:
         return None
 
 
-def _awb(order: dict) -> str:
+def _shipment(order: dict) -> dict:
     ships = order.get("shipments") or []
     if isinstance(ships, dict):
-        ships = [ships]
-    return str((ships[0] or {}).get("awb") or "") if ships else ""
+        return ships
+    return (ships[0] or {}) if ships else {}
+
+
+def _awb(order: dict) -> str:
+    return str(_shipment(order).get("awb") or "")
 
 
 async def shiprocket(*, client: httpx.AsyncClient, now_utc: datetime) -> dict:
@@ -74,7 +78,10 @@ async def shiprocket(*, client: httpx.AsyncClient, now_utc: datetime) -> dict:
         ref = str(o.get("channel_order_id") or o.get("id"))
         if status == "NEW" and not _awb(o) and created and now_utc - created > timedelta(hours=24):
             unassigned.append(ref)
-        if status in PICKUP_PENDING and created and now_utc - created > timedelta(hours=48):
+        # Pickup age runs from when the courier was booked (awb_assign_date), not from the order:
+        # an order booked this morning after waiting days for a courier is not a late pickup.
+        booked = _when(_shipment(o).get("awb_assign_date")) or created
+        if status in PICKUP_PENDING and booked and now_utc - booked > timedelta(hours=48):
             pending.append(ref)
         if status.startswith("RTO"):
             upd = _when(o.get("updated_at")) or created
