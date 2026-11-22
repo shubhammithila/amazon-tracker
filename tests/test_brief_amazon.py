@@ -171,3 +171,18 @@ def test_returns_units_are_fba_30_days():
             {"amazon-order-id": "2", "purchase-date": "2026-11-18T04:00:00+00:00", "order-status": "Shipped",
              "fulfillment-channel": "Merchant", "sku": "S1", "asin": "B01", "quantity": "5", "product-name": "x"}]
     assert amazon.fba_units_by_asin(rows, since="2026-10-21") == {"B01": 2}
+
+
+def test_yesterday_units_use_business_report_when_orders_report_lags():
+    # The flat-file orders report can miss yesterday's late orders at brief time (seen 22 Nov:
+    # 0 units for Chana Sattu 500 g while the business report showed 2).
+    units = {"B01": {"2026-11-20": 3}, "B02": {"2026-11-21": 5}}
+    doc = {"salesAndTrafficByAsin": [
+        {"childAsin": "B01", "salesByAsin": {"unitsOrdered": 2}, "trafficByAsin": {}},
+        {"childAsin": "B02", "salesByAsin": {"unitsOrdered": 4}, "trafficByAsin": {}},
+        {"childAsin": "B03", "salesByAsin": {"unitsOrdered": 1}, "trafficByAsin": {}},
+    ]}
+    out = amazon.merge_yesterday_units(units, doc, "2026-11-21")
+    assert out["B01"]["2026-11-21"] == 2      # filled from the business report
+    assert out["B02"]["2026-11-21"] == 5      # orders report already higher: kept
+    assert out["B03"]["2026-11-21"] == 1      # ASIN only in the business report

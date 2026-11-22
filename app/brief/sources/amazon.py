@@ -97,12 +97,30 @@ def _traffic_by_child(doc: dict) -> dict:
     return out
 
 
+def merge_yesterday_units(units: dict, traffic_doc: dict, yesterday: str) -> dict:
+    """Yesterday's units = the higher of the orders report and the business report.
+
+    The flat-file orders report can lag by hours at brief time, so a selling ASIN read 0 for yesterday
+    (22 Nov: Chana Sattu 500 g showed 0 while the business report had 2). The business report's
+    ``unitsOrdered`` for the single day is the better figure for "did it sell yesterday".
+    """
+    for row in (traffic_doc or {}).get("salesAndTrafficByAsin") or []:
+        a = row.get("childAsin")
+        n = int((row.get("salesByAsin") or {}).get("unitsOrdered") or 0)
+        if a and n:
+            per = units.setdefault(a, {})
+            per[yesterday] = max(per.get(yesterday, 0), n)
+    return units
+
+
 async def asins(*, client, today: date, sleep=asyncio.sleep, rows=None) -> dict:
     rows = rows if rows is not None else await orders_rows(client=client, today=today, sleep=sleep)
     units, titles = units_by_asin_day(rows)
     y = today - timedelta(days=1)
     opts = {"asinGranularity": "CHILD", "dateGranularity": "DAY"}
-    ty = _traffic_by_child(await fetch_report(TRAFFIC_REPORT, y, y, client=client, options=opts, fmt="json", sleep=sleep))
+    ydoc = await fetch_report(TRAFFIC_REPORT, y, y, client=client, options=opts, fmt="json", sleep=sleep)
+    merge_yesterday_units(units, ydoc, y.isoformat())
+    ty = _traffic_by_child(ydoc)
     t7 = _traffic_by_child(await fetch_report(TRAFFIC_REPORT, y - timedelta(days=7), y - timedelta(days=1),
                                               client=client, options=opts, fmt="json", sleep=sleep))
     traffic = {}
