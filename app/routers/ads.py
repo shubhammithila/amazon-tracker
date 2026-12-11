@@ -678,6 +678,10 @@ async def preview(
     return {
         "window": [window_start, window_end],
         "rule": rule,
+        # Echoed so `/ads/apply` receives the rule's own action and amount from the plan the owner
+        # approved, and can redo it on a bid that moved at Amazon (`logic.rebase_on_live`).
+        "action": action,
+        "amount": body.get("amount"),
         **plan,
     }
 
@@ -964,7 +968,7 @@ async def apply(
         # nothing is wrong, the rows simply already moved today.
         return {
             "run_id": None, "applied": 0, "failed": 0, "pending": 0,
-            "moved": [], "inactive": [], "unchanged": [], "repeated": repeated,
+            "moved": [], "rebased": [], "inactive": [], "unchanged": [], "repeated": repeated,
             "last_active": [], "results": [],
         }
 
@@ -986,7 +990,7 @@ async def apply(
             # `unchanged` is a THIRD reported bucket, not a silent drop. The standing rule in this
             # feature is excluded and NAMED: "12 were already paused" is information, where a count
             # quietly smaller than the table on screen reads as the rule not working.
-            to_send, moved, inactive, unchanged = [], [], [], []
+            to_send, moved, inactive, unchanged, rebased = [], [], [], [], []
             for change in approved:
                 identifier = str(change["entity_id"])
                 current = live.get(identifier) or {}
@@ -1046,10 +1050,19 @@ async def apply(
                     moved.append({**change, "live_bid": None,
                                   "reason": "Amazon no longer reports a bid for this row."})
                     continue
+                # **A moved bid is re-computed on its live value, not dropped** (11 Dec 2026, see
+                # `logic.rebase_on_live`): the rule's own step is redone on what Amazon holds now, the
+                # floor and ceiling run again on the new number, and the ledger's `old_bid` is the live
+                # bid so undo restores it. Without a known bid action it is still skipped as moved.
                 if expected is not None and round(float(expected), 2) != round(live_bid, 2):
-                    moved.append({**change, "live_bid": live_bid,
-                                  "reason": f"The bid is now {live_bid}, not {expected} — someone "
-                                            f"changed it since this window was fetched."})
+                    row, reason = logic.rebase_on_live(change, live_bid, action=action,
+                                                       amount=body.get("amount"),
+                                                       guardrails=guardrails)
+                    if row is None:
+                        moved.append({**change, "live_bid": live_bid, "reason": reason})
+                        continue
+                    rebased.append(row)
+                    to_send.append(row)
                     continue
                 to_send.append(change)
 
@@ -1073,7 +1086,7 @@ async def apply(
             if not to_send:
                 return {
                     "run_id": None, "applied": 0, "failed": 0, "pending": 0,
-                    "moved": moved, "inactive": inactive, "unchanged": unchanged,
+                    "moved": moved, "rebased": rebased, "inactive": inactive, "unchanged": unchanged,
                     "repeated": repeated, "last_active": last_active,
                     "note": "Nothing was sent: every approved row had either changed at Amazon, is "
                             "no longer active, or is already in the state the rule wanted.",
@@ -1117,6 +1130,9 @@ async def apply(
         "run_id": run_id,
         **counts,
         "moved": moved,
+        # Rows whose bid had changed at Amazon since the window was fetched, so the rule was redone on
+        # the live bid (`logic.rebase_on_live`). Named so the screen can say which numbers moved.
+        "rebased": rebased,
         # Rows refused because their bid already moved today. Named rather than dropped, and reported
         # apart from `moved`: "somebody changed this" and "we changed this an hour ago" are different
         # facts. Applying the same percentage again compounds it — a -10% rule twice is -19%.

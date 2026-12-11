@@ -1745,8 +1745,11 @@ async function applyPlan(){
   try {
     response = await fetch("/ads/apply", {
       method: "POST", headers: {"Content-Type": "application/json"},
-      body: JSON.stringify({changes: changes, rule: plan.rule, start: data.window[0], end: data.window[1],
-                            progress_id: bar.id}),
+      /* `action` and `amount` let the server redo the rule on a bid that moved at Amazon since this
+         window was fetched, rather than skipping it (11 Dec 2026). Taken from the PLAN, not the form,
+         so an edit made after Preview cannot change what an approved run does. */
+      body: JSON.stringify({changes: changes, rule: plan.rule, action: plan.action, amount: plan.amount,
+                            start: data.window[0], end: data.window[1], progress_id: bar.id}),
     });
     body = await response.json();
   } finally {
@@ -1768,9 +1771,18 @@ async function applyPlan(){
     : `<strong>${body.applied} bid(s) changed.</strong>`];
   if(body.failed) parts.push(`${body.failed} refused by Amazon.`);
   if(body.pending) parts.push(`${body.pending} with no answer from Amazon — check the run history.`);
+  /* Rows whose bid had moved at Amazon: the rule was redone on the live bid, so the number sent is not
+     the one the preview showed. Named, with an example, so the difference is never a surprise. */
+  const rebased = body.rebased || [];
+  if(rebased.length){
+    const r = rebased[0];
+    parts.push(`${rebased.length} had changed at Amazon since this window was fetched, so the rule was
+      applied to their live bid (e.g. ₹${Number(r.old_bid).toFixed(2)} → ₹${Number(r.new_bid).toFixed(2)},
+      not ₹${Number(r.planned_old_bid).toFixed(2)} → ₹${Number(r.planned_new_bid).toFixed(2)}).`);
+  }
   if(moved.length){
-    parts.push(`${moved.length} skipped because the bid had already changed at Amazon since this
-      window was fetched.`);
+    parts.push(`${moved.length} skipped because the bid had changed at Amazon and the rule could not
+      be applied to the live bid: ${esc(moved[0].reason || "")}`);
   }
   /* Reported separately from `moved`: the report has no state column, so a plan cannot know a
      target was paused — 1.4% of report rows turn out to be. A shrunken count needs its reason on

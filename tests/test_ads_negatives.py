@@ -413,7 +413,7 @@ def test_the_screen_posts_keys_not_rows_and_confirms_sponsored_brands():
 
 
 def test_keyword_apply_sends_the_window():
-    assert "rule: plan.rule, start: data.window[0], end: data.window[1]" in PAGE
+    assert "start: data.window[0], end: data.window[1], progress_id: bar.id" in PAGE
 
 
 def test_saved_rules_split_into_grow_and_cut_and_grey_per_window():
