@@ -780,6 +780,42 @@ def new_bid(current, action: str, amount) -> float | None:
     return None
 
 
+def rebase_on_live(change: Mapping, live_bid: float, *, action: str, amount,
+                   guardrails: Mapping) -> tuple[dict | None, str | None]:
+    """Redo a bid change on the LIVE bid when it moved at Amazon since the plan was made.
+
+    Returns ``(row_to_send, None)`` or ``(None, reason)``.
+
+    **Asked for on 11 Dec 2026** (*"I should be able to apply to any bid any target whenever I
+    want"*). The plan's arithmetic ran on the bid we held, and a bid changed outside this app since
+    (Seller Central, the SBV2 bid script, the Amazon team) used to drop the row as "moved". Sending the
+    planned number instead would be wrong twice: the step would not be the one chosen (₹15 live, a
+    −10% rule planned on ₹10 sends ₹9, a 40% cut) and the ledger's ``old_bid`` would be a value Amazon
+    no longer held, so undo would restore the wrong bid. So the rule is applied again to the live bid,
+    the floor, ceiling and no-change checks run on the new number, and ``old_bid`` becomes the live bid.
+
+    Without a known bid action there is no arithmetic to redo (an old screen, a hand-built request),
+    and the row is skipped as before.
+    """
+    expected = change.get("old_bid")
+    if action not in BID_ACTIONS:
+        return None, (f"The bid is now {live_bid}, not {expected} — someone changed it since this "
+                      f"window was fetched.")
+    proposed = new_bid(live_bid, action, amount)
+    if proposed is None:
+        return None, f"The bid is now {live_bid}, and the rule's new bid could not be worked out from it."
+    if proposed < float(guardrails["min_bid"]):
+        return None, (f"The bid is now {live_bid}; the rule would take it to {proposed}, below the "
+                      f"minimum of {guardrails['min_bid']}.")
+    if proposed > float(guardrails["max_bid"]):
+        return None, (f"The bid is now {live_bid}; the rule would take it to {proposed}, above the "
+                      f"ceiling of {guardrails['max_bid']}.")
+    if round(proposed, 2) == round(float(live_bid), 2):
+        return None, f"The bid is already {live_bid} at Amazon, which is what the rule wanted."
+    return {**change, "old_bid": round(float(live_bid), 2), "new_bid": proposed,
+            "planned_old_bid": expected, "planned_new_bid": change.get("new_bid")}, None
+
+
 #: Why a matched row will NOT be written. Each is shown on the preview with a count, because a
 #: row silently missing from a 299-row run is indistinguishable from a bug.
 SKIP_NO_BID = "no explicit bid — it inherits the ad group default"
