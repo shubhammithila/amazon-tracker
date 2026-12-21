@@ -33,6 +33,8 @@ import re
 from collections.abc import Mapping, Sequence
 from datetime import date
 
+from app.portfolio import merges as merges_mod
+
 # ─── Verdicts ────────────────────────────────────────────────────────────────
 #
 # Named rather than scored. A 0-100 composite would rank the portfolio in one column, but a
@@ -1093,6 +1095,7 @@ def portfolio(
     thresholds: Mapping | None = None,
     include_inactive: bool = False,
     flavour_keys: Mapping[str, str] | None = None,
+    merges: Mapping[str, str] | None = None,
 ) -> dict:
     """The whole dashboard: parent products, their sizes, verdicts and totals.
 
@@ -1127,6 +1130,7 @@ def portfolio(
     limits = thresholds_or_default(thresholds)
     channels = channels or {}
     flavour_keys = flavour_keys or {}
+    merges = dict(merges or {})
     by_parent: dict[str, dict] = {}
     unmatched: set[str] = set()
 
@@ -1138,7 +1142,8 @@ def portfolio(
             unmatched.add(size["asin"])
         size["channels"] = channels.get(size["asin"]) or {}
 
-        family_asin = size["parent_asin"] or size["asin"]
+        # Through the owner's family merges (`app.portfolio.merges`): a split child rejoins its family.
+        family_asin = merges_mod.family_of(size["asin"], size["parent_asin"], merges)
         parent_asin = flavour_keys.get(size["asin"]) or family_asin
         parent = by_parent.setdefault(parent_asin, {
             "parent_asin": parent_asin, "family_asin": family_asin, "sizes": [],

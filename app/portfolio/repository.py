@@ -936,6 +936,11 @@ async def parent_of_children(db: AsyncSession) -> dict[str, str]:
             .where(EconomicsDaily.seller_sku == ASIN_GRAIN, EconomicsDaily.parent_asin.is_not(None))
             .distinct()):
         out.setdefault(child, parent)
+    # The owner's family merges win (`app.portfolio.merges`), so a split child's stock lands on the
+    # same row its sales do.
+    from app.portfolio import merges
+    for child, family in (await merges.load(db)).items():
+        out[child] = family
     return out
 
 

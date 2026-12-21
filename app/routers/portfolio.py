@@ -24,7 +24,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app import permissions, users as users_repo
 from app.database import get_db
-from app.portfolio import columns, economics, export, logic, refresh, repository
+from app.portfolio import columns, economics, export, logic, merges, refresh, repository
 from app.routers.auth import get_current_username, require_area
 from app.shipment import catalogue, documents
 # The category classification lives on the SHIPMENT side, keyed on the product name. Imported
@@ -164,6 +164,7 @@ async def _build_dashboard(
         thresholds=thresholds,
         include_inactive=include_inactive,
         flavour_keys=await repository.flavour_keys(db, sheet_catalogue),
+        merges=await merges.load(db),
     )
     result["catalogue_source"] = source
     result["catalogue_warning"] = catalogue_warning

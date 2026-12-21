@@ -17,7 +17,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app import ist, permissions
 from app.database import get_db
 from app.projections import logic, repository, service
-from app.routers.auth import get_current_username, require_area
+from app.routers.auth import get_current_username, require_admin, require_area
 
 router = APIRouter(prefix="/projections")
 
@@ -167,3 +167,60 @@ async def download_table(fmt: str, category: str | None = None, include_inactive
     if fmt not in MEDIA:
         return JSONResponse({"error": "format must be xlsx or pdf"}, status_code=400)
     return await _download(db, fmt, category, include_inactive, full=True)
+
+
+# ─── Family merges (21 Dec 2026) ─────────────────────────────────────────────
+# A split child ASIN put back into its product family, read everywhere through
+# `app.portfolio.merges.family_of`. Owner only: a wrong merge moves sales and stock between rows.
+
+_ASIN = re.compile(r"^B0[A-Z0-9]{8}$")
+
+
+def _clear_merge_caches() -> None:
+    from app.routers.portfolio import clear_dashboard_cache
+    clear_dashboard_cache()
+    service._CACHE.clear()
+
+
+@router.get("/merges")
+async def list_merges(db: AsyncSession = Depends(get_db), role: str = Depends(require_admin)):
+    from sqlalchemy import select
+    from app.models import FamilyMerge
+    rows = (await db.execute(select(FamilyMerge).order_by(FamilyMerge.child_asin))).scalars().all()
+    return {"merges": [{"child_asin": r.child_asin, "family_parent_asin": r.family_parent_asin,
+                        "note": r.note or "", "created_at": r.created_at.isoformat() if r.created_at else None,
+                        "created_by": r.created_by or ""} for r in rows]}
+
+
+@router.post("/merges")
+async def add_merge(request: Request, body: dict = Body(...), db: AsyncSession = Depends(get_db),
+                    role: str = Depends(require_admin)):
+    from sqlalchemy import select
+    from app.models import FamilyMerge
+    child = str(body.get("child_asin") or "").strip().upper()
+    family = str(body.get("family_parent_asin") or "").strip().upper()
+    if not _ASIN.match(child) or not _ASIN.match(family):
+        return JSONResponse({"error": "Both ASINs must look like B0XXXXXXXX."}, status_code=400)
+    if child == family:
+        return JSONResponse({"error": "An ASIN cannot be merged into itself."}, status_code=400)
+    row = (await db.execute(select(FamilyMerge).where(FamilyMerge.child_asin == child))).scalar_one_or_none()
+    if row is None:
+        row = FamilyMerge(child_asin=child)
+        db.add(row)
+    row.family_parent_asin = family
+    row.note = str(body.get("note") or "").strip()[:200] or None
+    row.created_by = get_current_username(request) or role
+    await db.commit()
+    _clear_merge_caches()
+    return {"ok": True, "child_asin": child, "family_parent_asin": family}
+
+
+@router.delete("/merges/{child_asin}")
+async def remove_merge(child_asin: str, db: AsyncSession = Depends(get_db),
+                       role: str = Depends(require_admin)):
+    from sqlalchemy import delete
+    from app.models import FamilyMerge
+    await db.execute(delete(FamilyMerge).where(FamilyMerge.child_asin == child_asin.strip().upper()))
+    await db.commit()
+    _clear_merge_caches()
+    return {"ok": True}

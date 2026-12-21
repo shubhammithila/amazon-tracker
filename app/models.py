@@ -1144,6 +1144,27 @@ class ProjectionRefresh(Base):
     finished_at = Column(DateTime)
 
 
+class FamilyMerge(Base):
+    """A child ASIN the owner has put back into a product family (21 Dec 2026).
+
+    After the 15 Dec split Amazon re-reported the Chana Sattu 1 kg with ITSELF as parent on every
+    stored day, so grouping by Amazon's parent made it a second "Chana Sattu" product while its FBA
+    stock still went to the old family. Read through `app.portfolio.merges.family_of`, which every
+    child -> parent grouping uses; Amazon's own parent stays as reported in `economics_daily`.
+    """
+    __tablename__ = "family_merge"
+    __table_args__ = (
+        Index("idx_family_merge_child", "child_asin", unique=True),
+    )
+
+    id = Column(Integer, primary_key=True)
+    child_asin = Column(String(10), nullable=False)
+    family_parent_asin = Column(String(10), nullable=False)
+    note = Column(Text)
+    created_at = Column(DateTime, default=datetime.utcnow)
+    created_by = Column(String(40))
+
+
 class ProductDecision(Base):
     """The owner's decision about one parent product: kill, keep or watch. **Ours, not Amazon's.**
 

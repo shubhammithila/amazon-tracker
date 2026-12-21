@@ -27,7 +27,8 @@ def _size_entry(size: dict, with_flavour: bool) -> dict:
             "units": size["units_ordered"], "kg": size.get("weight_ordered_kg")}
 
 
-def _compute_base(months_rows, traffic, catalogue, flavours, categories, include_inactive) -> dict:
+def _compute_base(months_rows, traffic, catalogue, flavours, categories, include_inactive,
+                  merges=None) -> dict:
     """{key: product series} for every product that sold in any stored month. CPU only."""
     from app.portfolio import logic as pf_logic
 
@@ -35,7 +36,7 @@ def _compute_base(months_rows, traffic, catalogue, flavours, categories, include
     child_key: dict[str, str] = {}
     for month in sorted(months_rows):
         result = pf_logic.portfolio(months_rows[month], catalogue, {}, {}, include_inactive=include_inactive,
-                                    flavour_keys=flavours)
+                                    flavour_keys=flavours, merges=merges)
         for p in result["parents"]:
             many = len({str(s.get("product") or "") for s in p["sizes"]}) > 1
             prod = products.setdefault(p["parent_asin"], {"key": p["parent_asin"], "months": {}})
@@ -259,8 +260,9 @@ async def build(db, *, brand: str | None = None, category: str | None = None,
         flavours = await pf_repo.flavour_keys(db, products)
         categories = {r.product_key: r.priority for r in await ship_repo.load_categories(db)}
         sb_days = await repository.sb_by_month(db)
+        from app.portfolio import merges as pf_merges
         base = await asyncio.to_thread(_compute_base, months_rows, traffic, products, flavours,
-                                       categories, include_inactive)
+                                       categories, include_inactive, await pf_merges.load(db))
         hit = (time.monotonic(), base, sb_days, source)
         _CACHE[include_inactive] = hit
     _, base, sb_days, source = hit

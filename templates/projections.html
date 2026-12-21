@@ -125,6 +125,7 @@ th.sortable:focus-visible{outline:2px solid var(--accent);outline-offset:-2px}
     <button class="toggle" id="settings-toggle" type="button" aria-expanded="false" aria-controls="settings-card"><span class="sign">+</span> Settings</button>
     <button class="toggle" id="lead-toggle" type="button" aria-expanded="false"><span class="sign">+</span> Lead times</button>
     <button class="btn-outline" id="stock-btn" type="button" title="Read FBA stock from Amazon now">Refresh stock</button>
+    <button class="toggle" id="merge-toggle" type="button" aria-expanded="false" aria-controls="merge-card" hidden><span class="sign">+</span> Merged families</button>
     <span style="margin-left:auto"></span>
     <button class="btn-outline" data-dl="reorder.xlsx" title="Stock to hold, for the purchase team: product, brand, Ideal FBA and Total">{{ icons.icon("download") }} Excel</button>
     <button class="btn-outline" data-dl="reorder.pdf" title="Stock to hold, for the purchase team, as PDF">{{ icons.icon("download") }} PDF</button>
@@ -135,6 +136,18 @@ th.sortable:focus-visible{outline:2px solid var(--accent);outline-offset:-2px}
   <div id="note" class="dim" style="font-size:12px;margin-top:6px"></div>
   <div id="settings-card" hidden style="margin-top:10px;padding-top:10px;border-top:1px solid var(--border)">
     <div class="settings" id="settings"></div>
+  </div>
+  <div id="merge-card" hidden style="margin-top:10px;padding-top:10px;border-top:1px solid var(--border)">
+    <div class="dim" style="font-size:12px;margin-bottom:6px">A pack size Amazon split out of its family (for example after a variation split) is counted back under the family here, on the Profit tab, in FBA stock and in the packing plan.</div>
+    <div id="merge-list"></div>
+    <form id="merge-form" style="display:flex;gap:8px;align-items:center;margin-top:8px;flex-wrap:wrap">
+      <input id="merge-child" placeholder="Split ASIN, e.g. B0DK1LJ3N3" aria-label="Split ASIN" maxlength="10" style="width:200px"/>
+      <span class="dim">into family</span>
+      <input id="merge-parent" placeholder="Family parent ASIN" aria-label="Family parent ASIN" maxlength="10" style="width:200px"/>
+      <input id="merge-note" placeholder="Note (optional)" aria-label="Note" maxlength="200" style="width:220px"/>
+      <button class="btn-outline" type="submit">Merge</button>
+      <span id="merge-msg" class="dim" style="font-size:12px"></span>
+    </form>
   </div>
 </div>
 
@@ -513,7 +526,40 @@ async function load(){
   data = await r.json();
   render();
 }
+/* ── merged families (owner only: the list route refuses anyone else, and the toggle stays hidden) ── */
+async function loadMerges(){
+  const r = await fetch("/projections/merges", {redirect: "manual"});
+  if(!r.ok) return;
+  const {merges} = await r.json();
+  $("merge-toggle").hidden = false;
+  $("merge-toggle").lastChild.textContent = ` Merged families (${merges.length})`;
+  $("merge-list").innerHTML = merges.length ? `<table class="mini"><thead><tr><th>Split ASIN</th><th>Family</th><th>Note</th><th>Added</th><th></th></tr></thead><tbody>`
+    + merges.map(m => `<tr><td>${esc(m.child_asin)}</td><td>${esc(m.family_parent_asin)}</td><td>${esc(m.note)}</td>`
+      + `<td class="dim">${esc((m.created_at || "").slice(0, 10))} ${esc(m.created_by)}</td>`
+      + `<td><button class="btn-outline" type="button" data-unmerge="${esc(m.child_asin)}">Remove</button></td></tr>`).join("")
+    + `</tbody></table>` : `<div class="dim">No merges.</div>`;
+}
+$("merge-toggle").addEventListener("click", () => {
+  const card = $("merge-card"), open = card.hidden;
+  card.hidden = !open; $("merge-toggle").setAttribute("aria-expanded", String(open));
+  $("merge-toggle").querySelector(".sign").textContent = open ? "−" : "+";
+});
+$("merge-form").addEventListener("submit", async e => {
+  e.preventDefault();
+  const body = {child_asin: $("merge-child").value, family_parent_asin: $("merge-parent").value, note: $("merge-note").value};
+  const r = await fetch("/projections/merges", {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(body)});
+  const j = await r.json().catch(() => ({}));
+  $("merge-msg").textContent = r.ok ? "Merged. Totals recalculated." : (j.error || "Could not merge.");
+  if(r.ok){ $("merge-child").value = $("merge-parent").value = $("merge-note").value = ""; loadMerges(); load(); }
+});
+$("merge-list").addEventListener("click", async e => {
+  const asin = e.target.closest("[data-unmerge]")?.dataset.unmerge;
+  if(!asin || !confirm(`Stop counting ${asin} under its family?`)) return;
+  const r = await fetch("/projections/merges/" + encodeURIComponent(asin), {method: "DELETE"});
+  if(r.ok){ loadMerges(); load(); }
+});
 load();
+loadMerges();
 </script>
 </body>
 </html>
