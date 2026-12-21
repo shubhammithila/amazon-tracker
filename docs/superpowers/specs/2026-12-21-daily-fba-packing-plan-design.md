@@ -176,3 +176,5 @@ Questions a builder would have, and where they were settled:
 - *Multi-flavour parents?* Projections already has one row per flavour. Each flavour row's sizes are split within that flavour. (Existing behaviour.)
 - *A packed day whose invoice is recorded the next morning?* It counts as packed (subtracted) until the invoice exists. After that it is already in Amazon's inbound per D4. No gap.
 - *What if Amazon's inbound reading lags the shipment creation by hours?* Shipment creation → invoice → Amazon inbound usually happens within the same day. If an invoiced day is not yet in inbound at 20:30, it would be planned again. **Builder's call:** also subtract invoiced days from the last 48 h whose Amazon shipment id is not yet in the inventory reading's inbound. Mark this as a check in tests.
+
+**Refinement made while planning (21 Dec):** the 48 h rule above is replaced by an exact one. Each day gets `shipment_confirmed_at`, stamped when the Amazon shipment is confirmed. An invoiced day counts as "have" only if it was confirmed after the stock reading started. Days confirmed before the reading are already in Amazon's inbound figures.
