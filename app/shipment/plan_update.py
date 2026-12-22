@@ -58,6 +58,23 @@ async def _baseline(db) -> int | None:
     )).scalar()
 
 
+async def refresh_stock_if_stale(db, source: str) -> dict | None:
+    """Read FBA stock once when the latest good reading is over STOCK_MAX_AGE old (or missing), so a run
+    does not refuse just because the 19:45 read failed or the owner pressed Run now in the afternoon.
+    Read-only at Amazon. Returns the read's result, or None when the reading was fresh enough."""
+    from app.config import get_settings
+    from app.inventory import refresh as inventory_refresh, repository as inv_repo
+
+    good = await inv_repo.latest_good(db)
+    if good is not None and good.finished_at is not None and _now() - good.finished_at <= STOCK_MAX_AGE:
+        return None
+    if not get_settings().spapi_configured:
+        return None
+    result = await inventory_refresh.run(source)
+    await db.commit()          # end this session's read snapshot so the new reading is visible
+    return result
+
+
 async def latest_run(db) -> PlanUpdateRun | None:
     return (await db.execute(select(PlanUpdateRun).order_by(PlanUpdateRun.id.desc()).limit(1))).scalar()
 

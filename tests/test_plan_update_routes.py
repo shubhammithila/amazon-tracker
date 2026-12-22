@@ -122,3 +122,29 @@ def test_the_empty_screen_offers_the_plan_update():
     assert 'id="no-plan-update"' in empty
     branch = html[html.index("if(!data.plan){"):html.index("adopt(data);", html.index("if(!data.plan){"))]
     assert "renderNoPlanUpdate()" in branch
+
+
+@pytest.mark.parametrize("age_hours,reads", [(3, 1), (0.5, 0)])
+async def test_run_now_rereads_stale_stock_once(auth_client, db, monkeypatch, age_hours, reads):
+    """Pressing Run now with a morning stock reading must not just refuse: like the 20:30 job, it reads
+    FBA stock once first when the reading is over 2 h old (owner hit five refusals, 22 Dec)."""
+    from datetime import timedelta
+    from app import scheduler as sched
+    from app.inventory import refresh as inventory_refresh
+    from app.models import FbaInventoryRefresh
+    finished = datetime.utcnow() - timedelta(hours=age_hours)
+    db.add(FbaInventoryRefresh(started_at=finished, finished_at=finished, status="done"))
+    await db.commit()
+    calls = {"read": 0}
+
+    async def fake_read(source, **kw):
+        calls["read"] += 1
+        return {"status": "done"}
+
+    async def fake_run(db, *, source, force=False, dry=False):
+        return {"status": "ok", "reason": None, "rows_changed": 0, "total_before": 0, "total_after": 0, "lines": []}
+    monkeypatch.setattr(inventory_refresh, "run", fake_read)
+    monkeypatch.setattr(plan_update, "run", fake_run)
+    monkeypatch.setattr(type(sched.get_settings()), "spapi_configured", property(lambda self: True))
+    r = await auth_client.post("/shipment/plan-update/run", json={})
+    assert r.status_code == 200 and calls["read"] == reads

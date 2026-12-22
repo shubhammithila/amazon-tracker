@@ -3587,6 +3587,7 @@ async def plan_update_run(request: Request, db: AsyncSession = Depends(get_db),
     body, error = await _json_object(request)
     if error:
         return error
+    await plan_update.refresh_stock_if_stale(db, "button")
     out = await plan_update.run(db, source="manual", force=bool(body.get("force")),
                                 dry=bool(body.get("dry")))
     return {k: v for k, v in out.items() if k != "lines"}

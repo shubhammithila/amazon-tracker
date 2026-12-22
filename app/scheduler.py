@@ -438,16 +438,12 @@ async def scheduled_plan_update():
     leave a good reading under 2 h old, read stock once more first; the job itself refuses (and
     writes nothing) if that fails too."""
     from app.database import async_session
-    from app.inventory import refresh as inventory_refresh, repository as inv_repo
     from app.shipment import plan_update
 
     async with async_session() as db:
-        good = await inv_repo.latest_good(db)
-    stale = (good is None or good.finished_at is None
-             or datetime.utcnow() - good.finished_at > plan_update.STOCK_MAX_AGE)
-    if stale and get_settings().spapi_configured:
-        logger.info("Plan update: stock reading is stale, reading again: %s",
-                    await inventory_refresh.run("plan_update"))
+        reread = await plan_update.refresh_stock_if_stale(db, "plan_update")
+    if reread is not None:
+        logger.info("Plan update: stock reading was stale, read again: %s", reread)
     async with async_session() as db:
         # Dry until PLAN_UPDATE_LIVE=true: the first nights after a deploy only record what they would do.
         result = await plan_update.run(db, source="nightly", dry=not get_settings().plan_update_live)
