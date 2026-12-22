@@ -378,10 +378,12 @@ def sort_key(item) -> tuple:
     if category_rank is None:
         category_rank = category_for(product)
 
+    urgent = item.get("urgent") if isinstance(item, Mapping) else getattr(item, "urgent", False)
     return (
         brand_rank,
         category_rank,
         product.casefold(),
+        0 if urgent else 1,          # urgent first within its product (spec 7.4)
         _weight_of(item),
         _text_of(item, "asin"),
     )

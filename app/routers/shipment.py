@@ -1701,7 +1701,7 @@ async def update_items(
     if plan is None:
         return JSONResponse({"error": "No active plan"}, status_code=404)
 
-    changed = await repository.update_plan_items(db, plan.id, updates)
+    changed = await repository.update_plan_items(db, plan.id, updates, updated_by=role)
     return JSONResponse({"status": "saved", "changed": changed})
 
 
@@ -3537,3 +3537,86 @@ async def emergency_unlock(request: Request, db: AsyncSession = Depends(get_db),
     row = await lock.start_override(db, reason[:300], get_current_username(request) or role)
     logger.warning("shipment: EMERGENCY UNLOCK by %s until %s: %s", row.started_by, row.ends_at, row.reason)
     return {"ok": True, "ends_at": row.ends_at.isoformat() + "Z", **(await lock.state(db))}
+
+
+# ─── The nightly FBA plan (app.shipment.plan_update) ─────────────────────────
+
+_ASIN_RE = re.compile(r"^B0[A-Z0-9]{8}$")
+
+
+def _run_dict(run) -> dict | None:
+    if run is None:
+        return None
+    return {"id": run.id, "status": run.status, "reason": run.reason, "source": run.source,
+            "dry": bool(run.dry), "forced": bool(run.forced), "rows_changed": run.rows_changed,
+            "total_before": run.total_before, "total_after": run.total_after,
+            "stock_refresh_id": run.stock_refresh_id,
+            "started_at": run.started_at.isoformat() if run.started_at else None,
+            "finished_at": run.finished_at.isoformat() if run.finished_at else None}
+
+
+@router.get("/plan-update/latest")
+async def plan_update_latest(db: AsyncSession = Depends(get_db),
+                             role: str = Depends(require_ops_or_admin)):
+    """The newest plan update run, and the force-included ASINs."""
+    from app.models import PlanForceInclude
+    from app.shipment import plan_update
+
+    forced = (await db.execute(select(PlanForceInclude.asin).order_by(PlanForceInclude.asin))).scalars()
+    return {"run": _run_dict(await plan_update.latest_run(db)), "force_include": list(forced)}
+
+
+@router.post("/plan-update/run")
+async def plan_update_run(request: Request, db: AsyncSession = Depends(get_db),
+                          role: str = Depends(require_admin),
+                          _unlocked: None = Depends(lock.require_unlocked)):
+    """Run the plan update now. `{"force": true}` applies it past the +/-50% check; `{"dry": true}`
+    computes and records the run without writing the plan."""
+    from app.shipment import plan_update
+
+    body, error = await _json_object(request)
+    if error:
+        return error
+    out = await plan_update.run(db, source="manual", force=bool(body.get("force")),
+                                dry=bool(body.get("dry")))
+    return {k: v for k, v in out.items() if k != "lines"}
+
+
+async def _force_asin(asin: str):
+    asin = (asin or "").strip().upper()
+    if not _ASIN_RE.match(asin):
+        return None, JSONResponse({"error": "Not an ASIN (B0 + 8 letters or digits)."}, status_code=400)
+    return asin, None
+
+
+@router.post("/force-include/{asin}")
+async def force_include_add(asin: str, request: Request, db: AsyncSession = Depends(get_db),
+                            role: str = Depends(require_admin),
+                            _unlocked: None = Depends(lock.require_unlocked)):
+    """Keep a size in the nightly plan despite fewer than 10 units in 30 days."""
+    from app.models import PlanForceInclude
+    from app.routers.auth import get_current_username
+
+    asin, error = await _force_asin(asin)
+    if error:
+        return error
+    exists = (await db.execute(select(PlanForceInclude).where(PlanForceInclude.asin == asin))).scalar()
+    if exists is None:
+        db.add(PlanForceInclude(asin=asin, created_by=get_current_username(request) or role))
+        await db.commit()
+    return {"status": "saved", "asin": asin}
+
+
+@router.delete("/force-include/{asin}")
+async def force_include_remove(asin: str, db: AsyncSession = Depends(get_db),
+                               role: str = Depends(require_admin),
+                               _unlocked: None = Depends(lock.require_unlocked)):
+    from sqlalchemy import delete as sa_delete
+    from app.models import PlanForceInclude
+
+    asin, error = await _force_asin(asin)
+    if error:
+        return error
+    await db.execute(sa_delete(PlanForceInclude).where(PlanForceInclude.asin == asin))
+    await db.commit()
+    return {"status": "removed", "asin": asin}

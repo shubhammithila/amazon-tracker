@@ -678,6 +678,9 @@ async def load_plan_items(
         ShipmentPlanItem.brand_rank,
         priority,
         ShipmentPlanItem.sort_product,
+        # Urgent sizes (FBA cover below the lead time) first WITHIN their product; urgency never
+        # moves a product. Mirrored in logic.sort_key.
+        ShipmentPlanItem.urgent.desc(),
         ShipmentPlanItem.weight,
         ShipmentPlanItem.asin,
     )
@@ -790,7 +793,7 @@ async def set_categories(db: AsyncSession, updates: dict[str, int]) -> int:
 
 
 async def update_plan_items(
-    db: AsyncSession, plan_id: int, updates: list[dict]
+    db: AsyncSession, plan_id: int, updates: list[dict], *, updated_by: str = "admin"
 ) -> int:
     """Apply owner edits to plan items, keyed by ASIN. Returns rows changed.
 
@@ -838,6 +841,9 @@ async def update_plan_items(
                 touched = True
         if touched:
             changed += 1
+            # Shown beside the nightly figures, so a hand edit is never mistaken for the job's.
+            item.updated_by = updated_by
+            item.updated_at = datetime.utcnow()
 
     await db.commit()
     return changed
@@ -1219,6 +1225,10 @@ async def attach_amazon_shipment(
         day.shipment_confirmation_id = confirmation_id
         day.destination_warehouse_id = warehouse_id
         day.destination_state = state
+        # The moment these boxes entered Amazon's inbound; the nightly plan stops counting them
+        # itself once a stock read starts after it. Kept on a repeat call (an id correction).
+        if day.shipment_confirmed_at is None:
+            day.shipment_confirmed_at = datetime.utcnow()
     await db.commit()
     return len(days)
 

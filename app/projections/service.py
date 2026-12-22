@@ -108,6 +108,12 @@ def _rows(d30: dict, d7: dict | None, stored: list[dict], categories: dict, sett
         row["config_source"] = source
         row["pre_key_row"] = pre_key_id
         row.update(logic.compute(row, settings))
+        # The sizes behind the row, for the nightly FBA plan (app.shipment.plan_update): it splits
+        # Ideal FBA across them by their 30-day net units x weight.
+        row["sizes"] = [{"asin": s["asin"], "weight": s.get("weight"),
+                         "units_30d": int(s.get("units") or 0), "active": bool(s.get("active", True)),
+                         "name": s.get("product") or "", "brand": s.get("brand") or ""}
+                        for s in p.get("sizes") or [] if s.get("asin")]
         out.append(row)
     rank = {c: i for i, c in enumerate(CATEGORY_ORDER)}
     out.sort(key=lambda r: (rank.get(r["category"], len(rank)), -(r["kg_30d"] or 0), r["product"].casefold()))

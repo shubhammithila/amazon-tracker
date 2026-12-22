@@ -297,6 +297,19 @@ class ShipmentPlanItem(Base):
     m = Column(Boolean, default=False)
     b = Column(Boolean, default=False)
 
+    # ── Written by the nightly plan update (`app.shipment.plan_update`) ──
+    # How To Ship was reached: target units for this size, what FBA + unshipped boxes already hold,
+    # the size's share of its product's 30-day kg, and why the row is 0 when it is.
+    target_units = Column(Integer)
+    have_units = Column(Integer)
+    share = Column(Numeric(6, 4))
+    plan_reason = Column(String(20))
+    # FBA cover below the product's lead time. Sorts first within its product.
+    urgent = Column(Boolean, nullable=False, default=False, server_default="0")
+    cover_days = Column(Numeric(7, 1))
+    updated_at = Column(DateTime)
+    updated_by = Column(String(20))   # nightly | manual | admin
+
     plan = relationship("ShipmentPlan", back_populates="items")
 
 
@@ -405,6 +418,10 @@ class ShipmentPackingDay(Base):
     # True for a day that was `held` under the old carton/unit rule and released to `submitted` when
     # the rule was removed (21 Dec 2026). hold_reason is kept on those days for the record.
     released_from_hold = Column(Boolean, nullable=False, default=False, server_default="0")
+    # When the Amazon shipment holding this day was confirmed (POST /shipment/amazon-shipment/confirm).
+    # From then the boxes are in Amazon's inbound, so the nightly plan stops counting them itself
+    # once a stock read has started after this time. NULL on days confirmed before 22 Dec 2026.
+    shipment_confirmed_at = Column(DateTime)
     # Denormalised from the entry rows, recomputed on every write so the day list
     # and the hold check never have to load every entry.
     total_units = Column(Integer, default=0)
@@ -1165,6 +1182,37 @@ class PlanLockOverride(Base):
     started_by = Column(String(40))
     #: Set only if an unlock is ended early. NULL = it ran to `ends_at`.
     ended_at = Column(DateTime)
+
+
+class PlanUpdateRun(Base):
+    """One run of the nightly FBA plan update (`app.shipment.plan_update`), kept so the screen and the
+    morning brief can explain every number, and so the +/-50% check has a baseline: the last run
+    with status `ok` that was not a dry run."""
+    __tablename__ = "plan_update_run"
+
+    id = Column(Integer, primary_key=True)
+    started_at = Column(DateTime, nullable=False, default=datetime.utcnow)
+    finished_at = Column(DateTime)
+    status = Column(String(10), nullable=False, default="running")   # running|ok|refused|failed
+    reason = Column(Text)
+    stock_refresh_id = Column(Integer)
+    rows_changed = Column(Integer, nullable=False, default=0)
+    total_before = Column(Integer)
+    total_after = Column(Integer)
+    dry = Column(Boolean, nullable=False, default=False)
+    source = Column(String(10), nullable=False, default="nightly")   # nightly|manual
+    forced = Column(Boolean, nullable=False, default=False)
+
+
+class PlanForceInclude(Base):
+    """A size the owner keeps in the nightly plan despite fewer than 10 units in 30 days."""
+    __tablename__ = "plan_force_include"
+    __table_args__ = (Index("idx_plan_force_include_asin", "asin", unique=True),)
+
+    id = Column(Integer, primary_key=True)
+    asin = Column(String(10), nullable=False)
+    created_at = Column(DateTime, nullable=False, default=datetime.utcnow)
+    created_by = Column(String(40))
 
 
 class FamilyMerge(Base):

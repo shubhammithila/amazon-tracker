@@ -1,0 +1,95 @@
+"""Routes for the nightly plan: latest run, run now, force include (spec 7.3, 7.5)."""
+from datetime import datetime
+
+import pytest
+from sqlalchemy import select
+
+from app import ist
+from app.models import PlanForceInclude, PlanUpdateRun, ShipmentPlanItem
+from app.shipment import lock, plan_update, repository
+
+pytestmark = pytest.mark.anyio
+ASIN = "B0AAA00001"
+
+
+@pytest.fixture
+def office_hours(monkeypatch):
+    monkeypatch.setattr(lock, "_now", lambda: datetime(2026, 12, 22, 11, 0, tzinfo=ist.IST))
+
+
+async def test_latest_shows_the_newest_run_and_the_force_list(auth_client, ops_client, db):
+    db.add(PlanUpdateRun(started_at=datetime(2026, 12, 21, 15, 0), finished_at=datetime(2026, 12, 21, 15, 1),
+                         status="ok", total_before=800, total_after=760, rows_changed=12, source="nightly"))
+    db.add(PlanForceInclude(asin=ASIN, created_by="admin"))
+    await db.commit()
+    for client in (auth_client, ops_client):
+        r = await client.get("/shipment/plan-update/latest")
+        assert r.status_code == 200, r.text
+        body = r.json()
+        assert body["run"]["status"] == "ok" and body["run"]["total_after"] == 760
+        assert body["force_include"] == [ASIN]
+
+
+async def test_latest_with_no_run_yet(auth_client):
+    r = await auth_client.get("/shipment/plan-update/latest")
+    assert r.status_code == 200 and r.json()["run"] is None
+
+
+async def test_run_now_calls_the_job_as_manual(auth_client, monkeypatch):
+    seen = {}
+
+    async def fake(db, *, source, force=False, dry=False):
+        seen.update(source=source, force=force, dry=dry)
+        return {"status": "ok", "reason": None, "rows_changed": 3, "total_before": 1, "total_after": 2,
+                "lines": [{"asin": ASIN}]}
+    monkeypatch.setattr(plan_update, "run", fake)
+    r = await auth_client.post("/shipment/plan-update/run", json={"force": True, "dry": False})
+    assert r.status_code == 200 and r.json()["status"] == "ok"
+    assert seen == {"source": "manual", "force": True, "dry": False}
+    assert "lines" not in r.json()
+
+
+async def test_run_now_is_admin_only_and_locked(ops_client, auth_client, office_hours):
+    assert (await ops_client.post("/shipment/plan-update/run", json={})).status_code == 403
+    assert (await auth_client.post("/shipment/plan-update/run", json={})).status_code == 423
+
+
+async def test_force_include_add_and_remove(auth_client, read_committed):
+    async def asins(s):
+        return list((await s.execute(select(PlanForceInclude.asin))).scalars())
+    r = await auth_client.post(f"/shipment/force-include/{ASIN}")
+    assert r.status_code == 200, r.text
+    assert (await auth_client.post(f"/shipment/force-include/{ASIN}")).status_code == 200   # repeat is fine
+    assert await read_committed(asins) == [ASIN]
+    assert (await auth_client.delete(f"/shipment/force-include/{ASIN}")).status_code == 200
+    assert await read_committed(asins) == []
+
+
+async def test_force_include_validates_and_locks(auth_client, ops_client, office_hours):
+    assert (await ops_client.post(f"/shipment/force-include/{ASIN}")).status_code == 403
+    assert (await auth_client.post(f"/shipment/force-include/{ASIN}")).status_code == 423
+
+
+async def test_force_include_rejects_a_bad_asin(auth_client):
+    assert (await auth_client.post("/shipment/force-include/nope")).status_code == 400
+
+
+async def test_a_manual_to_ship_edit_is_recorded(auth_client, plan_factory, read_committed):
+    plan = await plan_factory()
+    r = await auth_client.post("/shipment/items", json={"items": [{"asin": ASIN, "shipment_plan": 77}]})
+    assert r.status_code == 200, r.text
+    items = {i.asin: i for i in await read_committed(repository.load_plan_items, plan.id)}
+    assert items[ASIN].shipment_plan == 77 and items[ASIN].updated_by == "admin"
+    assert items[ASIN].updated_at is not None
+
+
+async def test_urgent_sorts_first_within_its_product(db, plan_factory, read_committed):
+    plan = await plan_factory()
+    rows = (await db.execute(select(ShipmentPlanItem).where(ShipmentPlanItem.plan_id == plan.id))).scalars()
+    for item in rows:
+        if item.asin == ASIN:            # Chana Sattu 1 kg, normally after the 0.5 kg
+            item.urgent = True
+    await db.commit()
+    order = [i.asin for i in await read_committed(repository.load_plan_items, plan.id)]
+    assert order.index(ASIN) < order.index("B0AAA00002")
+    assert order[-1] == "B0CCC00001"     # Howrah still last: urgency never crosses products
