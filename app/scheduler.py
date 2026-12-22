@@ -257,6 +257,11 @@ PORTFOLIO_REFRESH_IST = (7, 30)
 #: FBA stock (on hand + every inbound state) from the Inventory API, for Projections' "To purchase"
 #: and the Shipment tab. Seconds of read-only calls, after the sales pull so both halves are fresh.
 FBA_INVENTORY_IST = (7, 45)
+#: The evening read the nightly FBA plan uses (spec 2026-12-21): after the day's packing, before 20:30.
+FBA_INVENTORY_EVENING_IST = (19, 45)
+#: The nightly FBA packing plan update (app.shipment.plan_update), after the evening stock read and
+#: outside the 9 am-7 pm plan lock, so daytime Projections edits reach the plan only at night.
+PLAN_UPDATE_IST = (20, 30)
 
 
 async def scheduled_portfolio_refresh():
@@ -426,6 +431,26 @@ async def scheduled_fba_inventory():
 
     result = await inventory_refresh.run("nightly")
     logger.info("FBA inventory: %s", result)
+
+
+async def scheduled_plan_update():
+    """Rewrite To Ship on the active plan from Projections and FBA stock. If the 19:45 read did not
+    leave a good reading under 2 h old, read stock once more first; the job itself refuses (and
+    writes nothing) if that fails too."""
+    from app.database import async_session
+    from app.inventory import refresh as inventory_refresh, repository as inv_repo
+    from app.shipment import plan_update
+
+    async with async_session() as db:
+        good = await inv_repo.latest_good(db)
+    stale = (good is None or good.finished_at is None
+             or datetime.utcnow() - good.finished_at > plan_update.STOCK_MAX_AGE)
+    if stale and get_settings().spapi_configured:
+        logger.info("Plan update: stock reading is stale, reading again: %s",
+                    await inventory_refresh.run("plan_update"))
+    async with async_session() as db:
+        result = await plan_update.run(db, source="nightly")
+    logger.info("Plan update: %s", {k: v for k, v in result.items() if k != "lines"})
 
 
 async def scheduled_order_refresh():
@@ -614,6 +639,29 @@ def setup_scheduler():
         coalesce=True,
     )
     parts.append(f"FBA stock at {ist.label(*FBA_INVENTORY_IST)}")
+
+    # The evening read and the plan update it feeds. Same flag pair: the read is read-only, and the
+    # update writes only this app's plan rows, never anything at Amazon.
+    evening_utc = ist.utc_hhmm(*FBA_INVENTORY_EVENING_IST)
+    scheduler.add_job(
+        scheduled_fba_inventory,
+        CronTrigger(hour=evening_utc[0], minute=evening_utc[1]),
+        id="fba_inventory_refresh_evening",
+        replace_existing=True,
+        max_instances=1,
+        coalesce=True,
+    )
+    plan_utc = ist.utc_hhmm(*PLAN_UPDATE_IST)
+    scheduler.add_job(
+        scheduled_plan_update,
+        CronTrigger(hour=plan_utc[0], minute=plan_utc[1]),
+        id="plan_update",
+        replace_existing=True,
+        max_instances=1,
+        coalesce=True,
+    )
+    parts.append(f"FBA stock again at {ist.label(*FBA_INVENTORY_EVENING_IST)}, "
+                 f"plan update at {ist.label(*PLAN_UPDATE_IST)}")
 
     # Same flag pair again. The Ads tab needs current figures for its rules; it refreshes DATA
     # only and never edits a bid, so running it unattended is as safe as the portfolio pull.

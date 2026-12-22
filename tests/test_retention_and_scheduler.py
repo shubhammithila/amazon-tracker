@@ -249,6 +249,8 @@ def test_all_scheduled_jobs_are_registered(monkeypatch):
         "daily_product_scrape", "daily_keyword_track", "daily_history_purge",
         "order_refresh", "portfolio_refresh", "ads_refresh", "ads_refresh_retry",
         "repeat_refresh", "fba_inventory_refresh", "analytics_refresh",
+        # The nightly FBA plan: evening stock read, then the plan update (spec 2026-12-21).
+        "fba_inventory_refresh_evening", "plan_update",
         # Keeps the Portfolio sub-tabs' answers built (read-only; app/portfolio/warm.py).
         "portfolio_warm",
     }

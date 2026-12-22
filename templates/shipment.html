@@ -281,6 +281,21 @@ td input[type="text"].sku-input{width:120px;font-size:11px}
 .cat-row.changed{background:var(--yellow-soft)}
 #toast{position:fixed;bottom:20px;right:20px;background:var(--surface);border:1px solid var(--border);border-radius:8px;padding:10px 18px;font-size:13px;display:none;z-index:1000;max-width:420px;line-height:1.5}
 #toast.error{border-color:var(--red);color:var(--red)}#toast.success{border-color:var(--green);color:var(--green)}
+/* The nightly plan (app/shipment/plan_update.py): urgency tag, reason, force-include toggle. */
+.tag-urgent { display:inline-block; margin-left:6px; padding:1px 6px; border-radius:999px; font-size:10px;
+  font-weight:600; line-height:16px; background:var(--red-soft); color:var(--red); vertical-align:1px; }
+.plan-reason { font-size:11px; color:var(--text-muted); white-space:nowrap; text-align:left; }
+.force-btn { font-size:10px; line-height:16px; padding:1px 7px; margin-left:6px; border:1px solid var(--border);
+  border-radius:6px; background:transparent; color:var(--text); cursor:pointer;
+  transition: transform 160ms cubic-bezier(0.23, 1, 0.32, 1), background-color 160ms ease, border-color 160ms ease; }
+.force-btn:active { transform: scale(0.97); }
+.force-btn.on { background:var(--accent-soft); border-color:var(--accent); color:var(--accent); }
+@media (hover: hover) and (pointer: fine) { .force-btn:hover { border-color:var(--border-strong); } }
+#plan-update-line { display:flex; align-items:center; gap:10px; flex-wrap:wrap; font-size:12px;
+  color:var(--text-muted); margin:0 0 10px; }
+#plan-update-line .bad { color:var(--red); }
+#plan-update-line button { transition: transform 160ms cubic-bezier(0.23, 1, 0.32, 1); }
+#plan-update-line button:active { transform: scale(0.97); }
 </style>
 <link rel="stylesheet" href="/static/theme.css"/>
 </head>
@@ -318,6 +333,8 @@ td input[type="text"].sku-input{width:120px;font-size:11px}
 <div id="results" style="display:none">
 
 <div id="banners"></div>
+<!-- The nightly plan update: when the numbers were last written, and by what. renderPlanUpdate(). -->
+<div id="plan-update-line" hidden></div>
 <div class="summary" id="summary"></div>
 
 <!-- Packing days -->
@@ -577,6 +594,7 @@ function adopt(data){
   renderTable();
   renderSelection();
   renderExcludedToggle();
+  loadPlanUpdate();
 }
 
 function excludedItems(){ return items.filter(i => i.excluded_at); }
@@ -1781,6 +1799,9 @@ function renderHead(){
     <th class="col-calc">Proj</th>
     <th class="col-calc">FBA<br/>Stock</th>
     <th class="col-calc">Deficit</th>
+    <th class="col-calc" title="Units this size should hold at FBA tonight: the product's Ideal FBA (Projections) split by the last 30 days' kg">Target</th>
+    <th class="col-calc" title="FBA stock (on hand and inbound) plus packed boxes Amazon's reading does not include yet">Have</th>
+    <th title="Why To Ship is what it is. Force include keeps a size with under 10 units in 30 days">Reason</th>
     <th class="col-input">To Ship</th>
     <th class="col-input" title="Finished stock already in your warehouse, ready to pack">In stock</th>
     ${dayCols}
@@ -1828,6 +1849,9 @@ function renderFootTotals(rows){
     <td>${n(sum("projection"))}</td>
     <td>${n(sum("fba_stock"))}</td>
     <td>${n(sum("deficit"))}</td>
+    <td>${n(sum("target_units"))}</td>
+    <td>${n(sum("have_units"))}</td>
+    <td></td>
     <td>${n(sum("shipment_plan"))}</td>
     <td>${n(sum("available"))}</td>
     ${dayCells}
@@ -1836,6 +1860,96 @@ function renderFootTotals(rows){
     <td>${n(sum("remaining"))}</td>
     <td>${n(sum("to_source"))}</td>
   `;
+}
+
+/* ─── The nightly plan update ───────────────────────────────────────────────
+   Reasons come from app/shipment/daily_plan.py. Plain words, because the packer's owner reads them. */
+const REASON_LABELS = {
+  ok: "", force_included: "Forced in", below_10_units: "Under 10 sold in 30 d", inactive: "Inactive in sheet",
+  no_weight: "No weight", no_fba_sku: "No FBA SKU", no_projection: "Not in Projections",
+};
+let forceInclude = new Set();
+let planUpdate = null;
+
+function reasonCell(i){
+  const label = REASON_LABELS[i.plan_reason] ?? (i.plan_reason || "");
+  const by = i.updated_by && i.updated_by !== "nightly" ? ` · edited by ${esc(i.updated_by)}` : "";
+  const forced = forceInclude.has(i.asin);
+  const canForce = forced || i.plan_reason === "below_10_units";
+  const btn = canForce
+    ? `<button type="button" class="force-btn ${forced ? "on" : ""}" aria-pressed="${forced}"
+         onclick="toggleForce('${esc(i.asin)}', ${!forced})">${forced ? "Forced ✓" : "Force include"}</button>`
+    : "";
+  return `${esc(label)}${by}${btn}`;
+}
+
+async function toggleForce(asin, on){
+  try{
+    const r = await fetch(`/shipment/force-include/${encodeURIComponent(asin)}`, {method: on ? "POST" : "DELETE"});
+    const data = await r.json().catch(() => ({}));
+    if(!r.ok) throw new Error(data.error || "Could not change force include");
+    if(on) forceInclude.add(asin); else forceInclude.delete(asin);
+    toast(on ? "Force included. Tonight's 20:30 update plans it." : "No longer forced. Tonight's update applies the 10-unit rule.", "success");
+    renderTable();
+  }catch(e){ toast(e.message, "error"); }
+}
+
+function fmtWhen(iso){
+  if(!iso) return "";
+  const d = new Date(iso.endsWith("Z") ? iso : iso + "Z");
+  return d.toLocaleString("en-IN", {day:"numeric", month:"short", hour:"2-digit", minute:"2-digit", timeZone:"Asia/Kolkata"});
+}
+
+async function loadPlanUpdate(){
+  try{
+    const [u, l] = await Promise.all([fetch("/shipment/plan-update/latest"), fetch("/shipment/lock")]);
+    if(!u.ok) return;
+    const data = await u.json();
+    planUpdate = data.run;
+    forceInclude = new Set(data.force_include || []);
+    renderPlanUpdate(l.ok ? await l.json() : null);
+    renderTable();
+  }catch(e){ /* the line is an explanation, never a blocker */ }
+}
+
+function renderPlanUpdate(lockState){
+  const box = document.getElementById("plan-update-line");
+  const run = planUpdate;
+  const parts = [];
+  if(!run){
+    parts.push("No nightly plan update has run yet. The first one runs at 20:30.");
+  }else{
+    const who = run.source === "nightly" ? "the 20:30 run" : "a manual run";
+    const when = fmtWhen(run.finished_at || run.started_at);
+    if(run.status === "ok"){
+      parts.push(`${run.dry ? "Dry run (nothing written)" : "Last updated"} by ${who} on ${esc(when)}: `
+        + `${Number(run.total_after || 0).toLocaleString("en-IN")} units to ship, ${run.rows_changed} rows changed.`);
+    }else{
+      parts.push(`<span class="bad">${who === "the 20:30 run" ? "The 20:30 run" : "A manual run"} on ${esc(when)} ${run.status === "failed" ? "failed" : "did not apply"}: `
+        + `${esc(run.reason || "")}</span>`);
+    }
+  }
+  if(lockState && !lockState.locked && !isDraft()){
+    parts.push(`<button class="btn-outline" type="button" onclick="runPlanUpdate(false)">Run plan update now</button>`);
+    if(run && run.status === "refused" && run.total_after != null){
+      parts.push(`<button class="btn-outline" type="button" onclick="runPlanUpdate(true)">Apply anyway</button>`);
+    }
+  }
+  box.innerHTML = parts.join(" ");
+  box.hidden = false;
+}
+
+async function runPlanUpdate(force){
+  if(force && !confirm("Apply tonight's plan even though the total moved more than 50%?")) return;
+  try{
+    const r = await fetch("/shipment/plan-update/run", {method:"POST", headers:{"Content-Type":"application/json"},
+                                                       body: JSON.stringify({force})});
+    const data = await r.json().catch(() => ({}));
+    if(!r.ok) throw new Error(data.error || "Could not run the plan update");
+    toast(data.status === "ok" ? `Plan updated: ${data.rows_changed} rows changed.` : (data.reason || "Not applied."),
+          data.status === "ok" ? "success" : "error");
+    await load();
+  }catch(e){ toast(e.message, "error"); }
 }
 
 /** Units packed for one ASIN on one day. Cartons are a day-level fact, not a
@@ -1867,7 +1981,7 @@ function renderTable(){
   const total = showExcluded ? items.length : activeItems().length;
   document.getElementById("count-lbl").textContent = rows.length + " of " + total + " items";
   const tbody = document.getElementById("tbody");
-  const colspan = 18 + days.length;
+  const colspan = 21 + days.length;
   if(!rows.length){
     tbody.innerHTML = `<tr><td colspan="${colspan}" class="empty-state">No items match this filter.</td></tr>`;
     // Zeroed, not left alone: a total from the PREVIOUS filter sitting under an
@@ -1898,7 +2012,7 @@ function renderTable(){
     return `<tr class="${cls}" data-asin="${asin}">
       <td class="pick no-strike freeze freeze-pick"><input type="checkbox" ${selected.has(i.asin) ? "checked" : ""}
           onchange="pick('${asin}',this.checked)"/></td>
-      <td class="left freeze freeze-name"><strong>${esc(i.item)}</strong></td>
+      <td class="left freeze freeze-name"><strong>${esc(i.item)}</strong>${i.urgent ? `<span class="tag-urgent" title="${i.cover_days == null ? "" : "FBA cover " + Number(i.cover_days) + " days, below this product's lead time"}">Urgent</span>` : ""}</td>
       <td class="freeze freeze-wt" style="font-size:11px;color:var(--text-muted)">${esc(i.weight_label || "")}</td>
       <td class="freeze freeze-s"><input type="checkbox" ${i.s ? "checked" : ""} onchange="edit('${asin}','s',this.checked)"/></td>
       <td class="freeze freeze-m"><input type="checkbox" ${i.m ? "checked" : ""} onchange="edit('${asin}','m',this.checked)"/></td>
@@ -1913,6 +2027,9 @@ function renderTable(){
       <td>${i.projection}</td>
       <td>${i.fba_stock}</td>
       <td class="${i.deficit > 0 ? "deficit-pos" : "deficit-neg"}">${i.deficit}</td>
+      <td>${i.target_units == null ? "·" : i.target_units}</td>
+      <td>${i.have_units == null ? "·" : i.have_units}</td>
+      <td class="plan-reason no-strike">${reasonCell(i)}</td>
       <td class="no-strike"><input type="number" value="${i.shipment_plan}" min="0" onchange="edit('${asin}','shipment_plan',+this.value)"/></td>
       <td class="no-strike"><input type="number" value="${i.available}" min="0" style="width:44px" onchange="edit('${asin}','available',+this.value)"/></td>
       ${dayCells}

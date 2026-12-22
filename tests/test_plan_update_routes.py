@@ -93,3 +93,21 @@ async def test_urgent_sorts_first_within_its_product(db, plan_factory, read_comm
     order = [i.asin for i in await read_committed(repository.load_plan_items, plan.id)]
     assert order.index(ASIN) < order.index("B0AAA00002")
     assert order[-1] == "B0CCC00001"     # Howrah still last: urgency never crosses products
+
+
+async def test_the_active_plan_carries_the_nightly_figures(auth_client, plan_factory, db):
+    plan = await plan_factory()
+    rows = (await db.execute(select(ShipmentPlanItem).where(ShipmentPlanItem.plan_id == plan.id))).scalars()
+    for item in rows:
+        if item.asin == ASIN:
+            item.target_units, item.have_units, item.plan_reason = 240, 197, "ok"
+            item.urgent, item.cover_days, item.updated_by = True, 9.5, "nightly"
+            item.updated_at = datetime(2026, 12, 21, 15, 0)
+    await db.commit()
+    body = (await auth_client.get("/shipment/active")).json()
+    row = next(i for i in body["items"] if i["asin"] == ASIN)
+    assert (row["target_units"], row["have_units"], row["plan_reason"]) == (240, 197, "ok")
+    assert row["urgent"] is True and row["cover_days"] == 9.5
+    assert row["updated_by"] == "nightly" and row["updated_at"].startswith("2026-12-21T15:00")
+    other = next(i for i in body["items"] if i["asin"] == "B0AAA00002")
+    assert other["target_units"] is None and other["urgent"] is False

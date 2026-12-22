@@ -455,6 +455,16 @@ def _item_payload(item, packed: int, shippable: int) -> dict:
         # that asks for excluded rows. Everywhere else they are filtered out in
         # SQL, so this is None and the frontend renders nothing special.
         "excluded_at": item.excluded_at.isoformat() if item.excluded_at else None,
+        # From the nightly plan update (app.shipment.plan_update): how To Ship was reached. None on
+        # rows it has not touched yet (a weekly upload's rows before the first night).
+        "target_units": item.target_units,
+        "have_units": item.have_units,
+        "share": float(item.share) if item.share is not None else None,
+        "plan_reason": item.plan_reason,
+        "urgent": bool(item.urgent),
+        "cover_days": float(item.cover_days) if item.cover_days is not None else None,
+        "updated_by": item.updated_by,
+        "updated_at": item.updated_at.isoformat() if item.updated_at else None,
         # The joined sort priority, so the screen can show WHY a row sits where it
         # does. Attached by load_plan_items; defaulted for rows loaded elsewhere.
         "category": int(
