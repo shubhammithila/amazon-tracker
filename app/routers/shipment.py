@@ -10,7 +10,7 @@ separate endpoints and separate roles, so there is nothing to clobber.
 Auth is per-route rather than router-wide, because this is the one router where
 the distinction matters:
 
-    admin only     generate, edit items, thresholds, delete, verify, release
+    admin only     generate, edit items, delete, verify, release
     ops + admin    read the plan, enter packing, submit a day, morning PDF
 
 ``parse_sales_csv`` and ``parse_stock_csv`` are unchanged — they work, and
@@ -1705,47 +1705,6 @@ async def update_items(
     return JSONResponse({"status": "saved", "changed": changed})
 
 
-@router.patch("/plan/{plan_id}/thresholds")
-async def patch_thresholds(
-    plan_id: int,
-    request: Request,
-    db: AsyncSession = Depends(get_db),
-    role: str = Depends(require_admin),
-):
-    """Adjust the carry-over thresholds for this plan."""
-    body, error = await _json_object(request)
-    if error:
-        return error
-
-    # Rejected here rather than in the repository, which does `int(value)` and would
-    # raise a 500 on "abc" — these two numbers decide whether a day is HELD, so a
-    # value that cannot be parsed must not be guessed at.
-    values = {}
-    for field in ("min_cartons", "min_units"):
-        if body.get(field) is None:
-            values[field] = None
-            continue
-        try:
-            values[field] = int(body[field])
-        except (TypeError, ValueError):
-            return JSONResponse(
-                {"error": f"{field} must be a whole number."}, status_code=400
-            )
-
-    plan = await repository.update_thresholds(
-        db, plan_id, values["min_cartons"], values["min_units"]
-    )
-    if plan is None:
-        return JSONResponse({"error": "Plan not found"}, status_code=404)
-    return JSONResponse(
-        {
-            "status": "saved",
-            "min_cartons": int(plan.min_cartons or 0),
-            "min_units": int(plan.min_units or 0),
-        }
-    )
-
-
 @router.delete("/plan/{plan_id}")
 async def remove_plan(
     plan_id: int,
@@ -2504,17 +2463,11 @@ async def submit_packing(
             {"error": f"{pack_date} is already {day.status}."}, status_code=409
         )
 
-    held = logic.is_held(
-        day.total_cartons, day.total_units, plan.min_cartons, plan.min_units
-    )
-    day.status = logic.STATUS_HELD if held else logic.STATUS_SUBMITTED
-    day.hold_reason = (
-        logic.hold_reason(
-            day.total_cartons, day.total_units, plan.min_cartons, plan.min_units
-        )
-        if held
-        else None
-    )
+    # The carton/unit hold rule is removed (owner, 21 Dec 2026): the plan is daily now and small
+    # days are normal, so every submitted day goes straight to `submitted`.
+    held = False
+    day.status = logic.STATUS_SUBMITTED
+    day.hold_reason = None
     day.submitted_by = role
     day.submitted_at = datetime.utcnow()
     await db.commit()

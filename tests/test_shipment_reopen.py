@@ -146,19 +146,6 @@ async def test_a_reopened_day_cannot_reach_an_invoice_until_verified_again(
     assert r.status_code == 200, r.text
 
 
-async def test_a_held_day_can_be_reopened(auth_client, ops_client, plan_factory):
-    """Held is below the threshold, not approved — and a miscount is often exactly
-    why a day looks too small to ship."""
-    await plan_factory()
-    # 10 units in 2 cartons: below both 25/500, so held.
-    await _submitted(ops_client, entries=[{"asin": ASIN, "units": 10}], cartons=2)
-    assert (await _day(auth_client))["status"] == logic.STATUS_HELD
-
-    r = await ops_client.post(f"/shipment/packing/{MONDAY}/reopen")
-    assert r.status_code == 200, r.text
-    assert (await _day(auth_client))["status"] == logic.STATUS_OPEN
-
-
 async def test_a_submitted_day_can_be_reopened(auth_client, ops_client, plan_factory):
     """"even after the day is verified or submitted" — both were named."""
     await plan_factory()

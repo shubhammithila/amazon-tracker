@@ -179,28 +179,6 @@ async def test_categories_must_be_a_mapping(auth_client, plan_factory, categorie
 
 # ─── Numbers that decide whether a day is held ───────────────────────────────
 
-@pytest.mark.parametrize("value", ['"abc"', "[1]", '{"a":1}', '"12abc"'])
-async def test_a_threshold_that_cannot_be_parsed_is_refused(
-    auth_client, plan_factory, value
-):
-    """``int("abc")`` in the repository was a 500.
-
-    Refused rather than defaulted, because these two numbers are what
-    ``logic.is_held`` compares against: a silently-substituted 0 would mean no day is
-    ever held again, and held days are how small shipments get combined. That failure
-    would surface weeks later as stock sitting in the warehouse.
-    """
-    plan = await plan_factory()
-    r = await auth_client.request(
-        "PATCH",
-        f"/shipment/plan/{plan.id}/thresholds",
-        content='{"min_cartons": %s}' % value,
-        headers=JSON_HEADERS,
-    )
-    assert r.status_code == 400, f"{value} -> {r.status_code}: {r.text[:120]}"
-    assert "whole number" in r.json()["error"]
-
-
 async def test_a_refused_threshold_does_not_change_the_stored_value(
     auth_client, plan_factory, read_committed
 ):
@@ -221,29 +199,3 @@ async def test_a_refused_threshold_does_not_change_the_stored_value(
     )
 
 
-async def test_valid_thresholds_still_save(auth_client, plan_factory, read_committed):
-    """Guarding the guard: the validation must not reject good input."""
-    from app.shipment import repository
-
-    plan = await plan_factory()
-    r = await auth_client.patch(
-        f"/shipment/plan/{plan.id}/thresholds",
-        json={"min_cartons": 30, "min_units": 700},
-    )
-    assert r.status_code == 200, r.text
-    stored = await read_committed(repository.get_plan, plan.id)
-    assert (stored.min_cartons, stored.min_units) == (30, 700)
-
-
-async def test_a_string_number_is_still_accepted(auth_client, plan_factory):
-    """An HTML number input posts "30", not 30. Rejecting that would break the form
-    the thresholds are actually edited from."""
-    plan = await plan_factory()
-    r = await auth_client.request(
-        "PATCH",
-        f"/shipment/plan/{plan.id}/thresholds",
-        content='{"min_cartons": "30"}',
-        headers=JSON_HEADERS,
-    )
-    assert r.status_code == 200, r.text
-    assert r.json()["min_cartons"] == 30

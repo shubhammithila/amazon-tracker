@@ -688,30 +688,6 @@ async def test_the_remaining_sheet_drops_rows_with_nothing_left(
     assert after, "every row vanished; the sheet should still list the others"
 
 
-async def test_held_units_still_count_as_packed_in_the_download(
-    auth_client, plan_factory
-):
-    """A held day's boxes exist, so the packed sheet must show them.
-
-    The packed/shippable distinction itself is asserted in test_shipment_logic.py
-    and on the dashboard payload; this sheet's job is narrower — it reports what
-    was BOXED, and held units were boxed. Leaving them out would tell the floor to
-    pack the same order twice.
-    """
-    await plan_factory()
-    await auth_client.post(
-        "/shipment/packing/2026-07-30",
-        json={"entries": [{"asin": "B0AAA00001", "units": 400}], "cartons": 20},
-    )
-    submit = await auth_client.post("/shipment/packing/2026-07-30/submit")
-    assert submit.json()["status"] == logic.STATUS_HELD, submit.json()
-
-    r = await auth_client.get("/shipment/download/packed.xlsx")
-    header, rows = _rows(r.content)
-    row = next(x for x in rows if x[header.index("ASIN")] == "B0AAA00001")
-    assert row[header.index("Units")] == 400
-
-
 async def test_the_packed_download_honours_a_date_range(auth_client, plan_factory):
     """"select date or range and download packed data"."""
     await plan_factory()

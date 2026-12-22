@@ -372,14 +372,8 @@ async def test_ops_cannot_generate_or_delete_a_plan(
     r = await ops_client.delete(f"/shipment/plan/{plan_id}")
     assert r.status_code == 403
 
-    r = await ops_client.patch(
-        f"/shipment/plan/{plan_id}/thresholds", json={"min_cartons": 1}
-    )
-    assert r.status_code == 403
-
     still_there = await read_committed(repository.get_plan, plan_id)
     assert still_there is not None, "ops deleted a plan"
-    assert still_there.min_cartons == 25, "ops changed a threshold despite the 403"
 
 
 async def test_ops_can_read_the_active_plan(ops_client, plan_factory):
@@ -763,25 +757,6 @@ async def test_a_closed_plan_keeps_its_packing_history(
 
 # ─── Packed vs shippable, and the hold ───────────────────────────────────────
 
-async def test_a_small_day_is_held_on_submit(ops_client, plan_factory, read_committed):
-    """Requirement 9: 20 cartons / 400 units is not worth shipping alone."""
-    plan = await plan_factory()
-    plan_id = plan.id
-    await ops_client.post(
-        "/shipment/packing/2026-07-30",
-        json={"entries": [{"asin": "B0AAA00001", "units": 400}], "cartons": 20},
-    )
-    r = await ops_client.post("/shipment/packing/2026-07-30/submit")
-    assert r.status_code == 200, r.text
-    body = r.json()
-    assert body["held"] is True
-    assert body["status"] == logic.STATUS_HELD
-    assert body["hold_reason"]
-
-    day = await read_committed(repository.get_day, plan_id, "2026-07-30")
-    assert day.status == logic.STATUS_HELD
-
-
 @pytest.mark.parametrize(
     "units,cartons",
     [
@@ -800,102 +775,6 @@ async def test_a_day_over_either_threshold_ships(ops_client, plan_factory, units
     r = await ops_client.post("/shipment/packing/2026-07-30/submit")
     assert r.status_code == 200, r.text
     assert r.json()["status"] == logic.STATUS_SUBMITTED, r.json()
-
-
-async def test_held_units_count_as_packed_but_not_shippable(
-    auth_client, ops_client, plan_factory
-):
-    """The crux of requirement 9, and the subtlest thing in this feature.
-
-    A held day's boxes physically exist, so the packer must not be told to pack
-    them again — they count as packed. But they must not appear in a shipment
-    until released, so they are not shippable. One number cannot express both.
-    """
-    await plan_factory()
-    await ops_client.post(
-        "/shipment/packing/2026-07-30",
-        json={"entries": [{"asin": "B0AAA00001", "units": 400}], "cartons": 20},
-    )
-    await ops_client.post("/shipment/packing/2026-07-30/submit")  # -> held
-
-    r = await auth_client.get("/shipment/active")
-    item = next(i for i in r.json()["items"] if i["asin"] == "B0AAA00001")
-
-    assert item["packed"] == 400, "held units vanished from packed — would be packed twice"
-    assert item["shippable"] == 0, "held units are shippable — the hold does nothing"
-    assert item["remaining"] == 100, "remaining must subtract held units (500 planned - 400)"
-    assert r.json()["held"]["units"] == 400
-
-
-async def test_release_makes_a_held_day_shippable(
-    auth_client, ops_client, plan_factory, read_committed
-):
-    """The threshold suggests; the owner decides. Force-ship must work."""
-    plan = await plan_factory()
-    plan_id = plan.id
-    await ops_client.post(
-        "/shipment/packing/2026-07-30",
-        json={"entries": [{"asin": "B0AAA00001", "units": 400}], "cartons": 20},
-    )
-    await ops_client.post("/shipment/packing/2026-07-30/submit")
-
-    r = await auth_client.post("/shipment/packing/2026-07-30/release")
-    assert r.status_code == 200, r.text
-    assert r.json()["status"] == logic.STATUS_SUBMITTED
-
-    day = await read_committed(repository.get_day, plan_id, "2026-07-30")
-    assert day.hold_reason is None, "the hold reason survived the release"
-
-    r = await auth_client.get("/shipment/active")
-    item = next(i for i in r.json()["items"] if i["asin"] == "B0AAA00001")
-    assert item["shippable"] == 400, "released units are still not shippable"
-
-
-async def test_ops_cannot_release_a_held_day(ops_client, plan_factory, read_committed):
-    """Ops must not be able to overrule the hold — that is the owner's call."""
-    plan = await plan_factory()
-    plan_id = plan.id
-    await ops_client.post(
-        "/shipment/packing/2026-07-30",
-        json={"entries": [{"asin": "B0AAA00001", "units": 400}], "cartons": 20},
-    )
-    await ops_client.post("/shipment/packing/2026-07-30/submit")
-
-    r = await ops_client.post("/shipment/packing/2026-07-30/release")
-    assert r.status_code == 403
-
-    day = await read_committed(repository.get_day, plan_id, "2026-07-30")
-    assert day.status == logic.STATUS_HELD, "ops released a held day despite the 403"
-
-
-async def test_two_held_days_combine_into_one_shippable_total(
-    auth_client, ops_client, plan_factory
-):
-    """'We combine it with next day packing and then create a shipment.'
-
-    No separate carry-over bookkeeping: releasing both days makes the same
-    aggregation add them up.
-    """
-    await plan_factory()
-    for pack_date in ("2026-07-30", "2026-07-31"):
-        await ops_client.post(
-            f"/shipment/packing/{pack_date}",
-            json={"entries": [{"asin": "B0AAA00001", "units": 200}], "cartons": 10},
-        )
-        r = await ops_client.post(f"/shipment/packing/{pack_date}/submit")
-        assert r.json()["status"] == logic.STATUS_HELD
-
-    r = await auth_client.get("/shipment/active")
-    item = next(i for i in r.json()["items"] if i["asin"] == "B0AAA00001")
-    assert item["packed"] == 400
-    assert item["shippable"] == 0
-
-    for pack_date in ("2026-07-30", "2026-07-31"):
-        await auth_client.post(f"/shipment/packing/{pack_date}/release")
-
-    r = await auth_client.get("/shipment/active")
-    item = next(i for i in r.json()["items"] if i["asin"] == "B0AAA00001")
-    assert item["shippable"] == 400, "combined days did not aggregate"
 
 
 # ─── Verified days are frozen ────────────────────────────────────────────────
@@ -1015,26 +894,6 @@ async def test_endpoints_report_no_active_plan_rather_than_500(auth_client, ops_
 
 
 # ─── Thresholds and deletion ─────────────────────────────────────────────────
-
-async def test_admin_can_change_the_thresholds_and_they_take_effect(
-    auth_client, ops_client, plan_factory
-):
-    """A threshold change must alter the hold decision, not just the stored row."""
-    plan = await plan_factory()
-    r = await auth_client.patch(
-        f"/shipment/plan/{plan.id}/thresholds",
-        json={"min_cartons": 10, "min_units": 100},
-    )
-    assert r.status_code == 200, r.text
-
-    # 400 units / 20 cartons was held at the defaults; now it clears both.
-    await ops_client.post(
-        "/shipment/packing/2026-07-30",
-        json={"entries": [{"asin": "B0AAA00001", "units": 400}], "cartons": 20},
-    )
-    r = await ops_client.post("/shipment/packing/2026-07-30/submit")
-    assert r.json()["status"] == logic.STATUS_SUBMITTED
-
 
 async def test_deleting_a_plan_removes_its_items_and_packing(
     auth_client, ops_client, plan_factory, count_rows

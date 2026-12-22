@@ -364,7 +364,7 @@ async def test_a_repeated_date_does_not_double_the_quantity(
 
 # ─── The refusals, which is where the GST risk actually lives ────────────────
 
-@pytest.mark.parametrize("stop_at", ["open", "submitted", "held"])
+@pytest.mark.parametrize("stop_at", ["open", "submitted"])  # "held" gone: hold rule removed 21 Dec
 async def test_an_unverified_day_is_refused(
     auth_client, ops_client, plan_factory, stop_at
 ):
@@ -375,11 +375,7 @@ async def test_an_unverified_day_is_refused(
     lets one of the others through.
     """
     await plan_factory()
-    entries = (
-        [{"asin": ASIN, "units": 400}]  # small -> held on submit
-        if stop_at == "held"
-        else [{"asin": ASIN, "units": 600}]
-    )
+    entries = [{"asin": ASIN, "units": 600}]
     r = await ops_client.post(f"/shipment/packing/{MONDAY}", json={"entries": entries})
     assert r.status_code == 200, r.text
     if stop_at != "open":

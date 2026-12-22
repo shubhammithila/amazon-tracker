@@ -366,8 +366,10 @@ def indexes(table):
 
 if not tables:
     print("")                                       # empty: migrate from scratch
+elif "released_from_hold" in cols("shipment_packing_days"):
+    print("e5b9d4a7f1c6")                           # head: hold rule removed, held days released
 elif "plan_lock_override" in tables:
-    print("d4a8c3f6e0b5")                           # head: plan lock emergency unlock
+    print("d4a8c3f6e0b5")                           # plan lock emergency unlock
 elif "order_version" in cols("product_categories"):
     print("c3f7b2e5d9a4")                           # category order Staples, Misc, Seeds
 elif "stock_markup" in cols("projection_row"):

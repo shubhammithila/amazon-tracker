@@ -402,6 +402,9 @@ class ShipmentPackingDay(Base):
     pack_date = Column(String(10), nullable=False)
     status = Column(String(12), default="open")
     hold_reason = Column(Text)
+    # True for a day that was `held` under the old carton/unit rule and released to `submitted` when
+    # the rule was removed (21 Dec 2026). hold_reason is kept on those days for the record.
+    released_from_hold = Column(Boolean, nullable=False, default=False, server_default="0")
     # Denormalised from the entry rows, recomputed on every write so the day list
     # and the hold check never have to load every entry.
     total_units = Column(Integer, default=0)

@@ -354,7 +354,6 @@ input.qty.over{border-color:var(--red);color:var(--red);background:var(--surface
    reason it is stored on the day: it is not a property of any SKU. */
 let rows = [];
 let dayStatus = "open";
-let minCartons = 0, minUnits = 0;
 let cartons = 0;
 let cartonsDirty = false;
 const dirty = new Set();
@@ -437,8 +436,6 @@ async function load(){
 
   rows = data.items || [];
   dayStatus = data.status || "open";
-  minCartons = Number(data.min_cartons || 0);
-  minUnits = Number(data.min_units || 0);
   cartons = Number(data.cartons || 0);
   cartonsDirty = false;
   dirty.clear();
@@ -551,17 +548,13 @@ function renderTotals(){
   const units = unitsTotal();
   const done = rows.filter(i => rowUnits(i) > 0).length;
 
-  /* The same AND rule the server applies in logic.is_held, shown live so the
-     packer can see he is one carton away from the day being held instead of
-     finding out after he submits. Mirrored deliberately — it is a hint, and
-     the server's answer is still the only one that counts. */
-  const wouldHold = units > 0 && cartons < minCartons && units < minUnits;
+  /* No hold preview: the carton/unit hold rule was removed on 21 Dec 2026. */
 
   /* Tiles only. The hold warning goes to #hold-warning below, which is full width:
      rendered in here it inherited the toolbar's ~425px column and wrapped to four
      lines, making the toolbar taller than the rows it was supposed to leave room for. */
   /* The split is shown beside the total, not instead of it. "Units today" stays FIRST and
-     stays the total, because that is the number the hold rule uses, the number that reaches
+     stays the total, because that is the number that reaches
      a GST invoice and the number Amazon is told to expect. Made and from-stock trail it as
      the breakdown the accounts team asked for, so the packer can check them before he
      submits rather than after the sheet is printed.
@@ -573,24 +566,20 @@ function renderTotals(){
   const stock = stockTotal();
   $("totals").innerHTML = `
     <div class="totals">
-      <div class="tot ${wouldHold ? "low" : (units ? "ok" : "")}">
+      <div class="tot ${units ? "ok" : ""}">
         <div class="num">${n(units)}</div><div class="lbl">Units today</div></div>
       ${stock > 0 ? `
       <div class="tot"><div class="num">${n(made)}</div>
         <div class="lbl">Made today</div></div>
       <div class="tot"><div class="num">${n(stock)}</div>
         <div class="lbl">From stock</div></div>` : ""}
-      <div class="tot ${wouldHold ? "low" : (cartons ? "ok" : "")}">
+      <div class="tot ${cartons ? "ok" : ""}">
         <div class="num">${n(cartons)}</div><div class="lbl">Cartons today</div></div>
       <div class="tot"><div class="num">${done}/${rows.length}</div>
         <div class="lbl">Products entered</div></div>
     </div>`;
 
-  $("hold-warning").innerHTML = wouldHold
-    ? '<div class="banner warn">Below the minimum for a shipment ('
-      + n(minCartons) + ' cartons or ' + n(minUnits) + ' units). Submitting now will '
-      + 'put the day <strong>on hold</strong> so it can be combined with tomorrow.</div>'
-    : "";
+  $("hold-warning").innerHTML = "";
 }
 
 function visibleRows(){
@@ -977,17 +966,10 @@ async function submitDay(){
       return;
     }
     dayStatus = data.status || "submitted";
-    if(data.held){
-      $("messages").innerHTML =
-        '<div class="banner warn"><strong>Day held.</strong> '
-        + esc(data.hold_reason || "Too small to ship on its own.")
-        + ' It will be combined with the next day.</div>';
-    }else{
-      $("messages").innerHTML =
-        `<div class="banner good"><strong>Submitted.</strong> ${n(data.total_units)} units `
-        + `in ${n(data.total_cartons)} cartons. The owner will verify it.<br/>`
-        + 'Print the <em>Packed sheet</em> above and hand it to accounts.</div>';
-    }
+    $("messages").innerHTML =
+      `<div class="banner good"><strong>Submitted.</strong> ${n(data.total_units)} units `
+      + `in ${n(data.total_cartons)} cartons. The owner will verify it.<br/>`
+      + 'Print the <em>Packed sheet</em> above and hand it to accounts.</div>';
   }catch(err){
     $("messages").innerHTML =
       '<div class="banner error">Could not reach the server. Nothing was submitted.</div>';

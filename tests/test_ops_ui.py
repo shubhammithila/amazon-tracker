@@ -468,34 +468,6 @@ def test_enough_rows_fit_without_scrolling(source):
     )
 
 
-def test_the_hold_warning_is_full_width_not_in_the_toolbar(source):
-    """It rendered inside #totals, which the toolbar narrows to ~425px.
-
-    The warning is two sentences, so at that width it wrapped to four lines and made
-    the toolbar 122px tall — taller than the two rows of table it was displacing. The
-    irony is that it was rendered there to save space.
-    """
-    body = _without_comments(source)
-
-    assert 'id="hold-warning"' in body, (
-        "there is no full-width target for the hold warning"
-    )
-    assert re.search(r'\$\("hold-warning"\)\.innerHTML\s*=\s*wouldHold', body), (
-        "the hold warning is not rendered into its own full-width element"
-    )
-    # Nothing may write a banner into #totals — including with `+=`, which is how the
-    # earlier version of this test was fooled: it only inspected the region between the
-    # `#totals` assignment and the `#hold-warning` one, so appending to #totals slipped
-    # straight past it.
-    for match in re.finditer(r'\$\("totals"\)\.innerHTML\s*\+?=', body):
-        tail = body[match.end():match.end() + 700]
-        tail = tail[:tail.find('$("')] if '$("' in tail else tail
-        assert "banner" not in tail, (
-            "a banner is written into #totals, which the toolbar narrows to ~425px — "
-            "it wraps to four lines there and costs more height than it saves"
-        )
-
-
 def test_the_thumb_targets_are_not_shrunk_to_win_space(source):
     """The packer is standing, on a phone, possibly gloved.
 
@@ -864,19 +836,6 @@ def test_the_empty_state_accounts_for_an_unreleased_draft(source):
         "the packer is not told which action unblocks him, so he cannot ask for it "
         "by name"
     )
-
-
-def test_the_hold_threshold_is_shown_before_submitting(source):
-    """Requirement 9 from the packer's side.
-
-    He should see that the day is below the minimum *before* he submits, not
-    discover it afterwards. The client mirrors logic.is_held's AND rule as a
-    hint; the server still decides.
-    """
-    assert "min_cartons" in source and "min_units" in source, (
-        "the page never reads the thresholds, so it cannot warn about a hold"
-    )
-    assert "wouldHold" in source, "no pre-submit warning that the day will be held"
 
 
 def test_a_locked_day_cannot_be_edited(source):
