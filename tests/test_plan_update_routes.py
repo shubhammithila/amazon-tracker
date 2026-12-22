@@ -111,3 +111,14 @@ async def test_the_active_plan_carries_the_nightly_figures(auth_client, plan_fac
     assert row["updated_by"] == "nightly" and row["updated_at"].startswith("2026-12-21T15:00")
     other = next(i for i in body["items"] if i["asin"] == "B0AAA00002")
     assert other["target_units"] is None and other["urgent"] is False
+
+
+def test_the_empty_screen_offers_the_plan_update():
+    """With no active plan (first night, or a deleted plan) the job can create one, so the empty state
+    must offer 'Run plan update now' too, not only the weekly CSV upload (owner, 22 Dec)."""
+    from pathlib import Path
+    html = (Path(__file__).resolve().parent.parent / "templates" / "shipment.html").read_text()
+    empty = html[html.index('<div id="no-plan"'):html.index('<!-- Results -->')]
+    assert 'id="no-plan-update"' in empty
+    branch = html[html.index("if(!data.plan){"):html.index("adopt(data);", html.index("if(!data.plan){"))]
+    assert "renderNoPlanUpdate()" in branch

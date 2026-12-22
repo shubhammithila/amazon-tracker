@@ -326,7 +326,10 @@ td input[type="text"].sku-input{width:120px;font-size:11px}
 </div>
 
 <div id="no-plan" class="card" style="display:none">
-  <div class="empty-state">No active plan yet. Upload the two CSVs above to create one.</div>
+  <div class="empty-state">No active plan yet. The 20:30 plan update creates one from Projections and FBA stock,
+    or upload the two CSVs above for a weekly plan.</div>
+  <!-- renderNoPlanUpdate(): the last run and, while the plan is unlocked, "Run plan update now". -->
+  <div id="no-plan-update" style="display:flex;justify-content:center;align-items:center;gap:10px;flex-wrap:wrap;font-size:12px;color:var(--text-muted);margin-top:4px"></div>
 </div>
 
 <!-- Results -->
@@ -558,6 +561,7 @@ async function load(){
     if(!data.plan){
       document.getElementById("no-plan").style.display = "block";
       document.getElementById("results").style.display = "none";
+      renderNoPlanUpdate();
       return;
     }
     adopt(data);
@@ -1937,6 +1941,24 @@ function renderPlanUpdate(lockState){
   }
   box.innerHTML = parts.join(" ");
   box.hidden = false;
+}
+
+/* The empty state's version of the plan-update line. Same routes, same button. */
+async function renderNoPlanUpdate(){
+  const box = document.getElementById("no-plan-update");
+  try{
+    const [u, l] = await Promise.all([fetch("/shipment/plan-update/latest"), fetch("/shipment/lock")]);
+    const run = u.ok ? (await u.json()).run : null;
+    const lockState = l.ok ? await l.json() : null;
+    const parts = [];
+    if(run && run.status !== "ok") parts.push(`<span style="color:var(--red)">Last run did not apply: ${esc(run.reason || "")}</span>`);
+    if(lockState && !lockState.locked){
+      parts.push(`<button class="btn" type="button" onclick="runPlanUpdate(false)">Run plan update now</button>`);
+    }else if(lockState){
+      parts.push("Plan locked until 7 pm. Use Emergency unlock to run the plan update now.");
+    }
+    box.innerHTML = parts.join(" ");
+  }catch(e){ box.innerHTML = ""; }
 }
 
 async function runPlanUpdate(force){
