@@ -42,3 +42,24 @@ async def test_plan_update_rereads_stale_stock_once(db, monkeypatch, age, reads)
     monkeypatch.setattr(type(sched.get_settings()), "spapi_configured", property(lambda self: True))
     await sched.scheduled_plan_update()
     assert calls["read"] == reads and calls["update"] == ["nightly"]
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("live,dry", [(False, True), (True, False)])
+async def test_the_nightly_run_stays_dry_until_switched_live(db, monkeypatch, live, dry):
+    """Deployed but not yet approved: the 20:30 job computes and records a dry run only, so the owner
+    reviews a real night's numbers before the plan is ever rewritten (PLAN_UPDATE_LIVE=true)."""
+    from app import scheduler as sched
+    from app.shipment import plan_update
+    finished = datetime.utcnow() - timedelta(minutes=30)
+    db.add(FbaInventoryRefresh(started_at=finished, finished_at=finished, status="done"))
+    await db.commit()
+    seen = {}
+
+    async def fake_update(session, *, source, force=False, dry=False):
+        seen["dry"] = dry
+        return {"status": "ok"}
+    monkeypatch.setattr(plan_update, "run", fake_update)
+    monkeypatch.setattr(sched.get_settings(), "plan_update_live", live)
+    await sched.scheduled_plan_update()
+    assert seen["dry"] is dry

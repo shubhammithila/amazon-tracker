@@ -63,6 +63,11 @@ class Settings(BaseSettings):
     #: `scheduler_enabled` already defaults True, so this only matters where that was
     #: explicitly turned off — which is exactly production.
     order_refresh_enabled: bool = False
+    #: The nightly FBA plan update (app/shipment/plan_update.py) writes the active plan only when this
+    #: is true. False (the default) makes the 20:30 job a dry run: it computes and records the run, and
+    #: the morning brief shows the numbers, but no To Ship changes. Set PLAN_UPDATE_LIVE=true once the
+    #: owner has approved a dry night.
+    plan_update_live: bool = False
 
     #: Run the daily PRODUCT SCRAPE alone, without waking the keyword track or the purge.
     #:

@@ -449,7 +449,8 @@ async def scheduled_plan_update():
         logger.info("Plan update: stock reading is stale, reading again: %s",
                     await inventory_refresh.run("plan_update"))
     async with async_session() as db:
-        result = await plan_update.run(db, source="nightly")
+        # Dry until PLAN_UPDATE_LIVE=true: the first nights after a deploy only record what they would do.
+        result = await plan_update.run(db, source="nightly", dry=not get_settings().plan_update_live)
     logger.info("Plan update: %s", {k: v for k, v in result.items() if k != "lines"})
 
 
