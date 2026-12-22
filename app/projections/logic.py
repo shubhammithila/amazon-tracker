@@ -37,14 +37,16 @@ LEGS = (
     ("ixd_to_fba", "slip_ixd_to_fba"),
 )
 #: Every per-product field the owner may edit. Sales and everything computed are read-only.
-EDITABLE = ("seasonal_impact",) + tuple(leg for leg, _ in LEGS)
+#: `stock_markup` is per product since 21 Dec 2026 ("the markup will be product wise"); the
+#: account-wide setting of the same name is now only the starting value for a product never saved.
+EDITABLE = ("seasonal_impact", "stock_markup") + tuple(leg for leg, _ in LEGS)
 
 #: Per-product values when nothing is stored and `projection_defaults.json` has no entry.
 GLOBAL_DEFAULTS = {"seasonal_impact": 1.0, "supplier_to_wh": 5, "packing": 2,
                    "wh_to_ixd": 10, "ixd_to_fba": 5}
 
 #: Bounds for the per-product edits. A lead time is whole days; seasonal is a multiplier.
-EDIT_RANGES = {"seasonal_impact": (0.0, 10.0), "supplier_to_wh": (0, 365), "packing": (0, 365),
+EDIT_RANGES = {"seasonal_impact": (0.0, 10.0), "stock_markup": (1.0, 5.0), "supplier_to_wh": (0, 365), "packing": (0, 365),
                "wh_to_ixd": (0, 365), "ixd_to_fba": (0, 365)}
 
 #: The account-wide settings, saved under `portfolio_settings.name = "projection_blend"`.
@@ -117,7 +119,7 @@ def edit_error(field: str, value) -> str | None:
     low, high = EDIT_RANGES[field]
     if not low <= number <= high:
         return f"{field} must be between {low:g} and {high:g}, got {number:g}."
-    if field != "seasonal_impact" and number != int(number):
+    if field not in ("seasonal_impact", "stock_markup") and number != int(number):
         return f"{field} is whole days, got {number:g}."
     return None
 
@@ -154,7 +156,7 @@ def compute(row: Mapping, settings: Mapping) -> dict:
     legs = {leg: float(row.get(leg) or 0) for leg, _ in LEGS}
     lead_total = sum(legs.values())
     buffer_days = sum(legs[leg] * settings[slip] / 100 for leg, slip in LEGS)
-    markup = settings["stock_markup"]
+    markup = float(row.get("stock_markup") or settings["stock_markup"])
     seasonal = float(row.get("seasonal_impact") if row.get("seasonal_impact") is not None else 1.0)
 
     base = daily_rate(row.get("kg_30d"), row.get("kg_7d"), settings["seven_day_weight"])

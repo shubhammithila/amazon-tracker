@@ -28,6 +28,8 @@ def _row_to_dict(row: ProjectionRow) -> dict:
     out = {field: getattr(row, field) for field in _FIELDS}
     if out["seasonal_impact"] is not None:
         out["seasonal_impact"] = float(out["seasonal_impact"])
+    if out.get("stock_markup") is not None:
+        out["stock_markup"] = float(out["stock_markup"])
     out["saved_at"] = row.updated_at.isoformat() if row.updated_at else None
     return out
 

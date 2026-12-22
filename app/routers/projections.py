@@ -62,7 +62,8 @@ async def save(request: Request, body: dict = Body(...), db: AsyncSession = Depe
             if error:
                 return JSONResponse({"error": f"{row['product']}: {error}"}, status_code=400)
             number = float(value)
-            values[field] = number if field == "seasonal_impact" else int(number)
+            values[field] = (round(number, 1) if field == "stock_markup"
+                             else number if field == "seasonal_impact" else int(number))
         if values:
             cleaned.append((row, values))
     user = get_current_username(request) or ""
@@ -88,6 +89,9 @@ async def set_settings(request: Request, body: dict = Body(...), db: AsyncSessio
                        grant=Depends(require_area(permissions.PROJECTIONS))):
     """`{"seven_day_weight": 0.6, ...}`, or `{"reset": true}` for the defaults. All-or-nothing."""
     values = dict(logic.DEFAULT_SETTINGS) if body.get("reset") else {k: v for k, v in body.items()}
+    # Markup is per product since 21 Dec 2026 (the Markup column); the stored account-wide value is
+    # only the starting point for a product never saved, and is no longer changed from this bar.
+    values.pop("stock_markup", None)
     for key, value in values.items():
         error = logic.setting_error(key, value)
         if error:

@@ -90,8 +90,10 @@ def test_edits_outside_the_rules_are_refused(field, value):
     assert logic.edit_error(field, value)
 
 
-def test_only_seasonal_and_the_four_lead_times_are_editable():
-    assert logic.EDITABLE == ("seasonal_impact", "supplier_to_wh", "packing", "wh_to_ixd", "ixd_to_fba")
+def test_only_seasonal_markup_and_the_four_lead_times_are_editable():
+    # Markup per product since 21 Dec 2026 ("the markup will be product wise").
+    assert logic.EDITABLE == ("seasonal_impact", "stock_markup", "supplier_to_wh", "packing",
+                              "wh_to_ixd", "ixd_to_fba")
 
 
 # ── the live table, from the Profit tab's own rows ──────────────────────────────────────────────
@@ -211,11 +213,14 @@ async def test_a_pre_key_row_is_ADOPTED_not_duplicated(profit, auth_client, db):
 
 
 async def test_settings_save_refuse_and_reset(profit, auth_client):
-    assert (await auth_client.post("/projections/settings", json={"stock_markup": 0.8})).status_code == 400
-    r = await auth_client.post("/projections/settings", json={"stock_markup": 2.0})
-    assert r.json()["settings"]["stock_markup"] == 2.0
+    assert (await auth_client.post("/projections/settings", json={"global_growth_rate": 9})).status_code == 400
+    r = await auth_client.post("/projections/settings", json={"global_growth_rate": 0.5})
+    assert r.json()["settings"]["global_growth_rate"] == 0.5
     data = (await auth_client.get("/projections/last")).json()
-    assert data["settings"]["stock_markup"] == 2.0
+    assert data["settings"]["global_growth_rate"] == 0.5
+    # Markup is per product now: the settings bar no longer changes it (21 Dec 2026).
+    r = await auth_client.post("/projections/settings", json={"stock_markup": 2.0})
+    assert r.json()["settings"]["stock_markup"] == logic.DEFAULT_SETTINGS["stock_markup"]
     r = await auth_client.post("/projections/settings", json={"reset": True})
     assert r.json()["settings"] == logic.DEFAULT_SETTINGS
 
@@ -287,8 +292,8 @@ def test_the_manual_upload_and_remove_controls_are_gone():
         assert gone not in PAGE, gone
 
 
-def test_only_the_five_inputs_are_editable_on_screen():
-    assert 'const EDITABLE = ["seasonal_impact"].concat(LEGS.map(l => l[0]));' in PAGE
+def test_only_the_six_inputs_are_editable_on_screen():
+    assert 'const EDITABLE = ["seasonal_impact", "stock_markup"].concat(LEGS.map(l => l[0]));' in PAGE
     assert PAGE.count("editCell(") == 2      # its definition and the one call
 
 
@@ -347,8 +352,8 @@ def test_the_lead_times_and_the_settings_start_FOLDED():
     assert 'let leadOpen = localStorage.getItem("projections.leadOpen") === "1";' in PAGE
     assert '<div id="settings-card" hidden' in PAGE
     assert "table.collapsed .lead{display:none}" in PAGE
-    # Seasonal and the four legs in COLS, plus the cell markup itself: every editable cell folds.
-    assert PAGE.count('"num edit lead"') == 3 and 'class="num edit lead"' in PAGE and '"num lead"' in PAGE
+    # Seasonal, markup and the four legs in COLS, plus the cell markup itself: every editable cell folds.
+    assert PAGE.count('"num edit lead"') == 4 and 'class="num edit lead"' in PAGE and '"num lead"' in PAGE
 
 
 def test_the_formula_commentary_is_gone_and_numbers_are_whole():

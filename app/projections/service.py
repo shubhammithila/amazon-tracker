@@ -99,8 +99,12 @@ def _rows(d30: dict, d7: dict | None, stored: list[dict], categories: dict, sett
         config, source, pre_key_id = _config_for(row, by_key, by_name)
         for field in logic.EDITABLE:
             value = config.get(field)
-            row[field] = logic.GLOBAL_DEFAULTS[field] if value is None else value
+            if value is None:
+                # A product never given its own markup starts from the account-wide one.
+                value = settings["stock_markup"] if field == "stock_markup" else logic.GLOBAL_DEFAULTS[field]
+            row[field] = value
         row["seasonal_impact"] = float(row["seasonal_impact"])
+        row["stock_markup"] = round(float(row["stock_markup"]), 1)
         row["config_source"] = source
         row["pre_key_row"] = pre_key_id
         row.update(logic.compute(row, settings))
