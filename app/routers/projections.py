@@ -17,6 +17,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app import ist, permissions
 from app.database import get_db
 from app.projections import logic, repository, service
+from app.shipment import lock
 from app.routers.auth import get_current_username, require_admin, require_area
 
 router = APIRouter(prefix="/projections")
@@ -34,7 +35,8 @@ async def get_current(include_inactive: bool = False, db: AsyncSession = Depends
 
 @router.post("/save")
 async def save(request: Request, body: dict = Body(...), db: AsyncSession = Depends(get_db),
-               grant=Depends(require_area(permissions.PROJECTIONS))):
+               grant=Depends(require_area(permissions.PROJECTIONS)),
+               _unlocked: None = Depends(lock.require_unlocked)):
     """Store the edited cells: `{"changes": [{"key": ..., "seasonal_impact": 1.2, ...}]}`.
 
     Every change is checked before ANY is written, so a bad cell refuses the whole save rather than
@@ -86,7 +88,8 @@ async def get_settings(db: AsyncSession = Depends(get_db),
 
 @router.post("/settings")
 async def set_settings(request: Request, body: dict = Body(...), db: AsyncSession = Depends(get_db),
-                       grant=Depends(require_area(permissions.PROJECTIONS))):
+                       grant=Depends(require_area(permissions.PROJECTIONS)),
+                       _unlocked: None = Depends(lock.require_unlocked)):
     """`{"seven_day_weight": 0.6, ...}`, or `{"reset": true}` for the defaults. All-or-nothing."""
     values = dict(logic.DEFAULT_SETTINGS) if body.get("reset") else {k: v for k, v in body.items()}
     # Markup is per product since 21 Dec 2026 (the Markup column); the stored account-wide value is
@@ -198,7 +201,7 @@ async def list_merges(db: AsyncSession = Depends(get_db), role: str = Depends(re
 
 @router.post("/merges")
 async def add_merge(request: Request, body: dict = Body(...), db: AsyncSession = Depends(get_db),
-                    role: str = Depends(require_admin)):
+                    role: str = Depends(require_admin), _unlocked: None = Depends(lock.require_unlocked)):
     from sqlalchemy import select
     from app.models import FamilyMerge
     child = str(body.get("child_asin") or "").strip().upper()
@@ -221,7 +224,7 @@ async def add_merge(request: Request, body: dict = Body(...), db: AsyncSession =
 
 @router.delete("/merges/{child_asin}")
 async def remove_merge(child_asin: str, db: AsyncSession = Depends(get_db),
-                       role: str = Depends(require_admin)):
+                       role: str = Depends(require_admin), _unlocked: None = Depends(lock.require_unlocked)):
     from sqlalchemy import delete
     from app.models import FamilyMerge
     await db.execute(delete(FamilyMerge).where(FamilyMerge.child_asin == child_asin.strip().upper()))

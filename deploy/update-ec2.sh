@@ -366,8 +366,10 @@ def indexes(table):
 
 if not tables:
     print("")                                       # empty: migrate from scratch
+elif "plan_lock_override" in tables:
+    print("d4a8c3f6e0b5")                           # head: plan lock emergency unlock
 elif "order_version" in cols("product_categories"):
-    print("c3f7b2e5d9a4")                           # head: category order Staples, Misc, Seeds
+    print("c3f7b2e5d9a4")                           # category order Staples, Misc, Seeds
 elif "stock_markup" in cols("projection_row"):
     print("b2e6a1d4c8f3")                           # per-product markup
 elif "family_merge" in tables:
@@ -519,6 +521,8 @@ need = {"shipment_plans", "shipment_plan_items", "shipment_packing_days",
         "product_page", "growth_verdict", "growth_suggestion",
         # Family merges (a1d5f0c3b7e2).
         "family_merge",
+        # The 9 am-7 pm plan lock's emergency unlock log (d4a8c3f6e0b5).
+        "plan_lock_override",
         # The Ads tab. `ads_mutation` is the one that matters most here: it is the audit trail and
         # the undo for live bid changes, so a deploy that left it missing would make the tab
         # unsafe rather than merely broken.

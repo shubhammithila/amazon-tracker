@@ -38,7 +38,7 @@ from app.invoice.parser import get_fc_info, get_purchase_rate
 from app.models import Invoice
 from app.routers.auth import ROLE_ADMIN, require_admin, require_ops_or_admin
 from app import ist, products
-from app.shipment import catalogue, documents, logic, repository
+from app.shipment import catalogue, documents, lock, logic, repository
 
 router = APIRouter(prefix="/shipment")
 logger = logging.getLogger(__name__)
@@ -522,6 +522,7 @@ async def generate_plan(
     multiplier: float = Form(5.0),
     db: AsyncSession = Depends(get_db),
     role: str = Depends(require_admin),
+    _unlocked: None = Depends(lock.require_unlocked),
 ):
     """Upload sales + stock CSVs → a new active plan, closing the previous one."""
     sales_content = await sales_csv.read()
@@ -1678,6 +1679,7 @@ async def update_items(
     request: Request,
     db: AsyncSession = Depends(get_db),
     role: str = Depends(require_admin),
+    _unlocked: None = Depends(lock.require_unlocked),
 ):
     """Owner edits to plan quantities and the S/M/B flags.
 
@@ -1750,6 +1752,7 @@ async def remove_plan(
     request: Request,
     db: AsyncSession = Depends(get_db),
     role: str = Depends(require_admin),
+    _unlocked: None = Depends(lock.require_unlocked),
 ):
     """Delete a plan and all its packing history. Admin only, and destructive."""
     if not await repository.delete_plan(db, plan_id):
@@ -1799,6 +1802,7 @@ async def finalise_plan(
     request: Request,
     db: AsyncSession = Depends(get_db),
     role: str = Depends(require_admin),
+    _unlocked: None = Depends(lock.require_unlocked),
 ):
     """Promote a draft to active. This is what "finalise the plan" means.
 
@@ -1824,6 +1828,7 @@ async def close_plan_route(
     request: Request,
     db: AsyncSession = Depends(get_db),
     role: str = Depends(require_admin),
+    _unlocked: None = Depends(lock.require_unlocked),
 ):
     """Retire a plan, carrying its packed-but-unshipped days onto the next one.
 
@@ -1971,6 +1976,7 @@ async def exclude_items(
     request: Request,
     db: AsyncSession = Depends(get_db),
     role: str = Depends(require_admin),
+    _unlocked: None = Depends(lock.require_unlocked),
 ):
     """Remove rows from a plan, reversibly. Body: {"asins": [...], "excluded": bool}
 
@@ -3551,3 +3557,30 @@ async def import_legacy(
             "note": "Cartons are 0 — the old format never recorded them.",
         }
     )
+
+
+# ─── The 9 am-7 pm plan lock and its emergency unlock (owner, 21 Dec 2026) ──────
+# See app/shipment/lock.py. Every signed-in role may READ the lock state (the banner is on every
+# plan screen); only the owner may unlock.
+
+@router.get("/lock")
+async def lock_state(db: AsyncSession = Depends(get_db), role: str = Depends(require_ops_or_admin)):
+    return await lock.state(db)
+
+
+@router.post("/emergency-unlock")
+async def emergency_unlock(request: Request, db: AsyncSession = Depends(get_db),
+                           role: str = Depends(require_admin)):
+    from app.routers.auth import get_current_username
+    try:
+        body = await request.json()
+    except Exception:
+        body = {}
+    reason = str((body or {}).get("reason") or "").strip()
+    if not reason:
+        return JSONResponse({"error": "Say why the plan must be changed now."}, status_code=400)
+    if await lock.active_override(db) is not None:
+        return JSONResponse({"error": "An emergency unlock is already open."}, status_code=409)
+    row = await lock.start_override(db, reason[:300], get_current_username(request) or role)
+    logger.warning("shipment: EMERGENCY UNLOCK by %s until %s: %s", row.started_by, row.ends_at, row.reason)
+    return {"ok": True, "ends_at": row.ends_at.isoformat() + "Z", **(await lock.state(db))}

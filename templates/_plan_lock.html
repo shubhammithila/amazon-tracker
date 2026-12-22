@@ -1,0 +1,48 @@
+{# The 9 am-7 pm plan lock banner (app/shipment/lock.py). Included on the Shipment and Projections
+   pages. Shows nothing outside the window. The server enforces the lock; this only explains it. #}
+<style>
+  #plan-lock { display:flex; align-items:center; gap:10px; padding:8px 12px; margin:0 0 10px; }
+  #plan-lock[hidden] { display:none; }
+  #plan-lock .grow { flex:1; }
+  #plan-lock button { transition: transform 160ms cubic-bezier(0.23, 1, 0.32, 1); }
+  #plan-lock button:active { transform: scale(0.97); }
+</style>
+<div id="plan-lock" class="banner warn" role="status" aria-live="polite" hidden>
+  <span class="grow" id="plan-lock-text"></span>
+  <button class="btn-outline" type="button" id="plan-lock-btn">Emergency unlock</button>
+</div>
+<script>
+(() => {
+  const box = document.getElementById("plan-lock"), text = document.getElementById("plan-lock-text"),
+        btn = document.getElementById("plan-lock-btn");
+  let ends = null;
+  function paint(s){
+    if(!s || !s.in_window){ box.hidden = true; return; }
+    box.hidden = false;
+    ends = s.override_ends_at ? new Date(s.override_ends_at) : null;
+    if(ends){
+      const mins = Math.max(0, Math.ceil((ends - Date.now()) / 60000));
+      box.className = "banner error";
+      text.textContent = `Emergency unlock open: ${mins} min left. Reason: ${s.override_reason || "-"} (${s.override_by || "owner"}). It will appear in tomorrow's brief.`;
+      btn.hidden = true;
+    } else {
+      box.className = "banner warn";
+      text.textContent = "Plan locked until 7 pm. Packing, shipments and invoices still work; plan and Projections edits wait for the evening.";
+      btn.hidden = false;
+    }
+  }
+  async function load(){
+    try { const r = await fetch("/shipment/lock", {redirect: "manual"}); if(r.ok) paint(await r.json()); } catch(e){}
+  }
+  btn.addEventListener("click", async () => {
+    const reason = prompt("Emergency unlock for 30 minutes. Why must the plan change now?");
+    if(!reason || !reason.trim()) return;
+    const r = await fetch("/shipment/emergency-unlock", {method: "POST", headers: {"Content-Type": "application/json"},
+                                                       body: JSON.stringify({reason})});
+    const j = await r.json().catch(() => ({}));
+    if(!r.ok){ alert(j.error || "Only the owner can unlock."); return; }
+    paint(j);
+  });
+  load(); setInterval(load, 30000);
+})();
+</script>

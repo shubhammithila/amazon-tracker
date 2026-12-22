@@ -1148,6 +1148,22 @@ class ProjectionRefresh(Base):
     finished_at = Column(DateTime)
 
 
+class PlanLockOverride(Base):
+    """One owner emergency unlock of the 9 am-7 pm plan lock (`app.shipment.lock`).
+
+    Every row is kept: it is the audit trail the morning brief reads ("who unlocked, when, why").
+    """
+    __tablename__ = "plan_lock_override"
+
+    id = Column(Integer, primary_key=True)
+    started_at = Column(DateTime, nullable=False)
+    ends_at = Column(DateTime, nullable=False)
+    reason = Column(Text, nullable=False)
+    started_by = Column(String(40))
+    #: Set only if an unlock is ended early. NULL = it ran to `ends_at`.
+    ended_at = Column(DateTime)
+
+
 class FamilyMerge(Base):
     """A child ASIN the owner has put back into a product family (21 Dec 2026).
 

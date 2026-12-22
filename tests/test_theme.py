@@ -38,7 +38,7 @@ THEME = REPO_ROOT / "static" / "theme.css"
 #: precisely the kind of file where a `stroke="#555"` would be easy to write, and
 #: `currentColor` is what keeps theme.css the only place colour lives.
 FRAGMENTS = {"nav.html", "_icons.html", "_icon_sprite.html", "_portfolio_tabs.html", "_ads_tabs.html",
-             "_ask_panel.html"}
+             "_ask_panel.html", "_plan_lock.html"}
 PAGES = [p for p in TEMPLATES if p.name not in FRAGMENTS]
 
 pytestmark = pytest.mark.regression

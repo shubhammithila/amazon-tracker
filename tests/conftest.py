@@ -440,3 +440,14 @@ def no_live_inventory(monkeypatch):
     async def refuse(path, params):
         raise RuntimeError("tests never call Amazon: pass a fake `get`")
     monkeypatch.setattr("app.inventory.fetch._live_get", refuse)
+
+
+@pytest.fixture(autouse=True)
+def unlocked_clock(monkeypatch):
+    """The plan lock (`app.shipment.lock`) refuses plan writes 09:00-19:00 IST. Every test runs at
+    20:00 IST on the lock's clock unless it sets its own, so a suite run in office hours does not
+    turn every plan-write test into a 423. `tests/test_plan_lock.py` overrides this."""
+    from datetime import datetime
+    from app import ist
+    from app.shipment import lock
+    monkeypatch.setattr(lock, "_now", lambda: datetime(2026, 12, 22, 20, 0, tzinfo=ist.IST))
