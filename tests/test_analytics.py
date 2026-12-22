@@ -241,9 +241,9 @@ async def test_categories_are_the_shipment_tabs_and_sum_their_rows(stored):
         data = await service.build(db, today=TODAY)
     by = {c["category"]: c for c in data["categories"]}
     assert by["Sattu"]["months"]["2026-09"]["sales"] == pytest.approx(1720.0)
-    assert by["Rice"]["months"]["2026-09"]["share"] == pytest.approx(1000 / 2720)
+    assert by["Staples"]["months"]["2026-09"]["share"] == pytest.approx(1000 / 2720)
     async with async_session() as db:
-        only = await service.build(db, category="Rice", today=TODAY)
+        only = await service.build(db, category="Staples", today=TODAY)
     assert [p["product"] for p in only["products"]] == ["Usna Chawal"]
 
 
@@ -273,8 +273,8 @@ async def test_a_month_is_the_profit_tabs_portfolio_of_the_same_rows(stored):
 # ── routes, refresh and the page ────────────────────────────────────────────────────────────────
 
 async def test_the_route_returns_the_payload_and_needs_the_portfolio_area(stored, auth_client, ops_client):
-    r = await auth_client.get("/portfolio/analytics?category=Rice")
-    assert r.status_code == 200 and r.json()["category"] == "Rice"
+    r = await auth_client.get("/portfolio/analytics?category=Staples")
+    assert r.status_code == 200 and r.json()["category"] == "Staples"
     assert (await ops_client.get("/portfolio/analytics")).status_code in (303, 403)
 
 
@@ -490,8 +490,8 @@ def test_per_kg_is_a_dash_when_a_pack_weight_is_unknown():
 
 async def test_every_category_is_named_even_when_one_is_picked(stored):
     async with async_session() as db:
-        only = await service.build(db, category="Rice", today=TODAY)
-    assert set(only["category_names"]) == {"Sattu", "Rice"}
+        only = await service.build(db, category="Staples", today=TODAY)
+    assert set(only["category_names"]) == {"Sattu", "Staples"}
 
 
 async def test_the_period_sums_its_months_and_compares_the_same_length_before(stored):

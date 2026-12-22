@@ -62,17 +62,19 @@ ROUNDING_STEP = 10
 BRAND_ORDER = {"MF": 0, "MITHILA FOODS": 0, "HF": 1, "HOWRAH FOODS": 1}
 UNKNOWN_BRAND_RANK = 2
 
-#: Requested category order: P1 Sattu, P2 Chana, P3 Flours, P4 Rice, P5 Seeds,
-#: P6 everything else.
+#: Requested category order (owner, 21 Dec 2026): P1 Sattu, P2 Chana, P3 Flours, P4 Staples
+#: (rice, chuda, poha...), P5 Misc (everything else), P6 Seeds. Howrah follows Mithila through
+#: the brand rank, which sorts before the category. Until 21 Dec it was ... P4 Rice, P5 Seeds,
+#: P6 Rest; migration c3f7b2e5d9a4 swapped the stored 5s and 6s so every owner choice kept its meaning.
 CATEGORY_LABELS = {
     1: "Sattu",
     2: "Chana",
     3: "Flours",
-    4: "Rice",
-    5: "Seeds",
-    6: "Rest",
+    4: "Staples",
+    5: "Misc",
+    6: "Seeds",
 }
-DEFAULT_CATEGORY = 6
+DEFAULT_CATEGORY = 5
 
 #: Ordered rules — FIRST match wins, so the order of this list is the rule, not
 #: an implementation detail. Nine of the 74 real product names match more than
@@ -92,14 +94,14 @@ CATEGORY_RULES: tuple[tuple[int, tuple[str, ...]], ...] = (
     (3, ("atta", "besan", "flour", "maida", "suji", "sooji", "powder")),
     (2, ("chana", "chickpea", "chholay", "cholay")),
     (4, ("rice", "chawal", "moori", "chuda", "chura", "poha", "murmura", "lai")),
-    (5, ("seed", "til ", "tilkut", "revdi", "flax", "posta", "sesame")),
+    (6, ("seed", "til ", "tilkut", "revdi", "flax", "posta", "sesame")),
 )
 
 
 def category_for(name) -> int:
     """Default sort priority 1..6 for a parent product name.
 
-    Keyword-derived, first rule wins. Returns 6 ("Rest") for anything unmatched,
+    Keyword-derived, first rule wins. Returns 5 ("Misc") for anything unmatched,
     which is the requested behaviour rather than a failure — most of the
     catalogue's 74 products are legitimately "rest".
 

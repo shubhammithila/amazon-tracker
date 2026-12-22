@@ -331,6 +331,8 @@ class ProductCategory(Base):
     product_label = Column(Text)
     priority = Column(Integer, default=6, nullable=False)
     source = Column(String(10), default="keyword")  # keyword / manual
+    #: 2 = the 21 Dec 2026 order (4 Staples, 5 Misc, 6 Seeds). A marker for the deploy detector.
+    order_version = Column(Integer, nullable=False, default=2, server_default="2")
     updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
 
 

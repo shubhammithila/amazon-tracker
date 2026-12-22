@@ -366,8 +366,10 @@ def indexes(table):
 
 if not tables:
     print("")                                       # empty: migrate from scratch
+elif "order_version" in cols("product_categories"):
+    print("c3f7b2e5d9a4")                           # head: category order Staples, Misc, Seeds
 elif "stock_markup" in cols("projection_row"):
-    print("b2e6a1d4c8f3")                           # head: per-product markup
+    print("b2e6a1d4c8f3")                           # per-product markup
 elif "family_merge" in tables:
     print("a1d5f0c3b7e2")                           # family merges (split ASIN back in its family)
 elif "growth_suggestion" in tables:

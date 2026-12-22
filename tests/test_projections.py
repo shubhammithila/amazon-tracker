@@ -138,7 +138,7 @@ async def test_rows_follow_the_shipment_tabs_category_order_then_biggest_seller(
     data = await service.build(db)
     assert [r["product"] for r in data["rows"]] == [
         "Chana Sattu", "Jau Sattu", "Usna Chawal", "Brand New Thing", "Mystery Pack"]
-    assert [c["category"] for c in data["categories"]] == ["Sattu", "Rice", "Unclassified"]
+    assert [c["category"] for c in data["categories"]] == ["Sattu", "Staples", "Unclassified"]
 
 
 async def test_a_product_absent_from_a_COMPLETE_7_day_window_sold_nothing_this_week(profit, db):

@@ -158,9 +158,9 @@ def test_the_labels_come_from_the_shipment_tab_not_a_second_copy():
 
     source = inspect.getsource(logic.category_totals)
     assert "from app.shipment.logic import CATEGORY_LABELS" in source
-    # And the labels really are the shipment ones, including P4 staying "Rice" for consistency.
+    # And the labels really are the shipment ones, including P4 renamed "Staples" (owner, 21 Dec 2026).
     assert CATEGORY_LABELS[1] == "Sattu"
-    assert CATEGORY_LABELS[4] == "Rice"
+    assert CATEGORY_LABELS[4] == "Staples"
 
 
 def test_category_totals_sum_to_the_account_total():
@@ -213,7 +213,7 @@ def test_an_unclassified_parent_is_its_own_bucket_and_is_NAMED():
     out = logic.category_totals(parents, {"chana sattu": 1})
     labels = [c["category"] for c in out["categories"]]
     assert logic.CATEGORY_UNCLASSIFIED in labels
-    assert "Rest" not in labels, "an unclassified product must not be filed as Rest"
+    assert "Misc" not in labels, "an unclassified product must not be filed as Misc"
     assert out["unclassified_names"] == ["Mystery Product"]
     assert out["unclassified_total"] == 1
 

@@ -98,7 +98,7 @@ def test_a_real_need_is_never_rounded_away():
     assert logic.round_to_10(0) == 0, "zero need must stay zero"
 
 
-# ─── Category priority: P1 Sattu … P6 Rest ───────────────────────────────────
+# ─── Category priority: P1 Sattu … P5 Misc, P6 Seeds (21 Dec 2026) ───────────────────────────────────
 #
 # The requested order. Keyword defaults only — every one is overridable per
 # product in the app, so a wrong guess is a dropdown away rather than a code
@@ -115,12 +115,12 @@ def test_a_real_need_is_never_rounded_away():
         ("Moringa Besan", 3, "besan is a flour, not a pulse"),
         ("Katarni rice", 4, "plain rice"),
         ("Arwa Chawal", 4, "chawal is rice"),
-        ("white sesame seeds", 5, "seeds"),
-        ("Flax Seed", 5, "singular 'seed' must match too"),
-        ("Champaran Mutton Masala", 6, "genuinely none of the five"),
-        ("herbal gulal", 6, "not even food"),
-        ("", 6, "blank name must not raise"),
-        (None, 6, "missing name must not raise"),
+        ("white sesame seeds", 6, "seeds"),
+        ("Flax Seed", 6, "singular 'seed' must match too"),
+        ("Champaran Mutton Masala", 5, "genuinely none of the five"),
+        ("herbal gulal", 5, "not even food"),
+        ("", 5, "blank name must not raise"),
+        (None, 5, "missing name must not raise"),
     ],
 )
 def test_category_for(name, expected, why):

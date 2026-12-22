@@ -438,10 +438,10 @@ def test_the_total_is_the_PAGES_OWN_totals_row_on_the_same_rows():
 def test_categories_carry_their_weights_too():
     data = profit_data(SATTU + [weighed("Usna Chawal", 179601, 88800, 350.0, 334.0, 334, 330)])
     data["category_totals"] = {"categories": [{"category": "Sattu", "products": 4},
-                                              {"category": "Rice", "products": 1}]}
+                                              {"category": "Staples", "products": 1}]}
     owner = {**CATS, "kulthi sattu": 1, "bengali chana sattu": 1}
     cats = {c["category"]: c for c in tools.profit_categories(data, owner, {})["categories"]}
-    assert cats["Sattu"]["net_weight_kg"] == 2366.0 and cats["Rice"]["weight_ordered_kg"] == 350.0
+    assert cats["Sattu"]["net_weight_kg"] == 2366.0 and cats["Staples"]["weight_ordered_kg"] == 350.0
 
 
 def test_the_prompt_says_to_give_both_weights_and_to_quote_totals():
