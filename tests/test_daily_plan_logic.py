@@ -120,3 +120,11 @@ def test_have_counts_days_confirmed_after_the_stock_read():
 
 def test_have_keeps_fba_only_asins():
     assert dp.have_units({S500: 5}, [_day(3)], READ) == {S500: 5, S1K: 3}
+
+
+def test_have_skips_an_uninvoiced_day_already_confirmed_before_the_read():
+    """Invoiced only after shipment creation (owner, 21 Dec): between the two, the boxes are in
+    Amazon's inbound already, so counting the day as well would plan them twice."""
+    days = [_day(70, "verified", None, datetime(2026, 12, 22, 12, 0)),
+            _day(80, "verified", None, datetime(2026, 12, 22, 15, 0))]
+    assert dp.have_units({S1K: 100}, days, READ) == {S1K: 180}

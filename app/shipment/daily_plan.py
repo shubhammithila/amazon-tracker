@@ -125,18 +125,18 @@ def _get(obj, name):
 def have_units(fba_held: dict[str, int], days: list, stock_read_at: datetime) -> dict[str, int]:
     """FBA held units plus packed boxes that reading cannot contain yet.
 
-    A day is added when it has no invoice (open, submitted or verified: the boxes are on our
-    floor), or when it is invoiced but its Amazon shipment was confirmed after the stock read
-    (inbound has not caught up). An invoiced day confirmed before the read, or with no
-    confirmation time (days from before this field existed), is already in the FBA figure.
+    A day whose Amazon shipment was confirmed is in Amazon's inbound from that moment, so it is
+    added only when it was confirmed after the stock read started. A day with no confirmation
+    time is added while it has no invoice (boxes on our floor); an invoiced day without one is
+    from before this field existed and is already in the FBA figure.
     """
     pending = []
     for day in days:
-        if not _get(day, "invoice_id"):
-            pending.append(day)
-            continue
         confirmed = _get(day, "shipment_confirmed_at")
-        if confirmed is not None and confirmed > stock_read_at:
+        if confirmed is not None:
+            if confirmed > stock_read_at:
+                pending.append(day)
+        elif not _get(day, "invoice_id"):
             pending.append(day)
     totals = {asin: int(units or 0) for asin, units in fba_held.items()}
     for asin, units in logic.units_by_asin(pending).items():
