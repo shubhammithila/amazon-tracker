@@ -48,6 +48,10 @@
      eyeballed — the soft tints are deliberately very pale so their matching
      strong colour clears 4.5:1 on top of them. Darkening green and accent from
      the obvious Tailwind values was what took two marginal 4.48s over the line. */
+  /* Portfolio channel mix (Amazon / Flipkart / website), one colour each in every theme. */
+  --ch-amazon: #EF9F27;
+  --ch-flipkart: #378ADD;
+  --ch-website: #1D9E75;
   --green: #146c34;
   --green-soft: #eaf7ee;
   --red: #c62828;

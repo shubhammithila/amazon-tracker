@@ -22,10 +22,11 @@ FUNCTIONS = [
     "esc", "stars", "money", "perKg", "pct", "kg", "acosCell", "verdictClass", "groupFlag", "sizeName",
     "normaliseLayout", "visibleColumns", "cell", "tableMinWidth", "headerHtml", "dataCells",
     "detailCells", "computeTotals", "totalsRow", "sizeRowHtml",
+    "chPart", "project", "mixBar", "splitRows",
 ]
 #: The Columns-panel logic, opted into by the panel tests (`run_portfolio_js(..., panel=True)`).
 PANEL_FUNCTIONS = ["columnsPanelHtml", "applyLayout", "moveColumn", "setHidden"]
-CONSTS = ["n", "ico", "COLUMN_DEFS", "FALLBACK_ORDER", "FIELDS"]
+CONSTS = ["n", "ico", "COLUMN_DEFS", "FALLBACK_ORDER", "FIELDS", "CH_ORDER", "CH_LABEL"]
 
 #: Statements that end a top-level function when a script is sliced by `function NAME(`.
 _TOP_LEVEL = ("\nconst ", "\nlet ", "\n$(", "\ndocument.", "\nload()", "\n/*", "\n//")
@@ -100,6 +101,7 @@ def run_portfolio_js(body: str, *, panel: bool = False):
     script = _script()
     parts = [
         "let data = {}; let sort = {key: 'sales', dir: -1}; let layout = null;",
+        "let channel = 'all'; let showSplit = false;",
         "const $ = () => null;",
         "function emit(v){ console.log(JSON.stringify(v)); }",
     ]
