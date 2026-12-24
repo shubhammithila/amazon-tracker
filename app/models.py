@@ -1845,3 +1845,28 @@ class GrowthSuggestion(Base):
     reason = Column(String(300))
     bids_json = Column(Text)
     found_at = Column(DateTime)
+
+
+class ChannelSalesDaily(Base):
+    """Flipkart and website sales for one ASIN on one IST day (Portfolio, owner 24 Dec 2026).
+
+    Pushed by the Mac (`POST /portfolio/channels/import`), already ex-GST: `fees` is every channel
+    deduction before COGS and ads (Flipkart: price - settlement; website: freight, RTO freight, COD and
+    gateway fees) and `net` = sales - refunded - fees. An import replaces every (channel, day) it carries.
+    """
+    __tablename__ = "channel_sales_daily"
+    __table_args__ = (
+        Index("idx_channel_sales_daily_key", "day", "channel", "asin", unique=True),
+    )
+
+    id = Column(Integer, primary_key=True)
+    day = Column(String(10), nullable=False)          # YYYY-MM-DD, IST
+    channel = Column(String(12), nullable=False)      # flipkart | website
+    asin = Column(String(10), nullable=False)
+    units_ordered = Column(Integer, nullable=False, default=0)
+    units_refunded = Column(Integer, nullable=False, default=0)
+    sales = Column(Numeric(12, 2), nullable=False, default=0)
+    refunded = Column(Numeric(12, 2), nullable=False, default=0)
+    fees = Column(Numeric(12, 2), nullable=False, default=0)
+    net = Column(Numeric(12, 2), nullable=False, default=0)
+    synced_at = Column(DateTime, nullable=False, default=datetime.utcnow)

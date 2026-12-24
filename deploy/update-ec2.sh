@@ -366,8 +366,10 @@ def indexes(table):
 
 if not tables:
     print("")                                       # empty: migrate from scratch
+elif "channel_sales_daily" in tables:
+    print("c7d3e9a1f2b4")                           # head: Flipkart + website sales (Portfolio)
 elif "stock_markup" in cols("projection_row"):
-    print("b2e6a1d4c8f3")                           # head: per-product markup
+    print("b2e6a1d4c8f3")                           # per-product markup
 elif "family_merge" in tables:
     print("a1d5f0c3b7e2")                           # family merges (split ASIN back in its family)
 elif "growth_suggestion" in tables:

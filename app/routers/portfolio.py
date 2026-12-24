@@ -24,7 +24,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app import permissions, users as users_repo
 from app.database import get_db
-from app.portfolio import columns, economics, export, logic, merges, refresh, repository
+from app.portfolio import channel_store, columns, economics, export, logic, merges, refresh, repository
+from app.portfolio import channels as channels_mod
 from app.routers.auth import get_current_username, require_area
 from app.shipment import catalogue, documents
 # The category classification lives on the SHIPMENT side, keyed on the product name. Imported
@@ -64,7 +65,7 @@ async def _data_version(db: AsyncSession) -> tuple:
     from sqlalchemy import func, select
 
     from app.models import (
-        AdsDaily, AdsRefresh, EconomicsDaily, PortfolioSettings, ProductCategory,
+        AdsDaily, AdsRefresh, ChannelSalesDaily, EconomicsDaily, PortfolioSettings, ProductCategory,
         ProductDecision, RatingHistory,
     )
 
@@ -79,6 +80,7 @@ async def _data_version(db: AsyncSession) -> tuple:
         tuple(await one(select(func.max(PortfolioSettings.updated_at)))),
         tuple(await one(select(func.count(ProductCategory.id), func.max(ProductCategory.updated_at)))),
         tuple(await one(select(func.max(RatingHistory.id)))),
+        tuple(await one(select(func.count(ChannelSalesDaily.id), func.max(ChannelSalesDaily.synced_at)))),
     )
 
 
@@ -165,7 +167,11 @@ async def _build_dashboard(
         include_inactive=include_inactive,
         flavour_keys=await repository.flavour_keys(db, sheet_catalogue),
         merges=await merges.load(db),
+        other_channels=await channel_store.load(db, window) if summable else {},
     )
+    # Flipkart and website rows are pushed by the Mac each morning: the screen says how far they reach.
+    result["channel_coverage"] = await channel_store.coverage(db)
+    result["channel_labels"] = dict(channels_mod.LABELS)
     result["catalogue_source"] = source
     result["catalogue_warning"] = catalogue_warning
     result["last_refresh"] = await repository.last_refresh(db)
@@ -692,3 +698,34 @@ async def export_portfolio(
         stream, media = export.build_pdf(table, title), "application/pdf"
     return StreamingResponse(stream, media_type=media,
                              headers={"Content-Disposition": f'attachment; filename="{name}"'})
+
+
+@router.post("/channels/import")
+async def import_channel_sales(request: Request, db: AsyncSession = Depends(get_db)):
+    """The Mac's daily push of Flipkart and website sales (`channel_sync.py`). Token, not login.
+
+    Off (404) until CHANNEL_IMPORT_TOKEN is set, so a deployment that never configured it exposes
+    nothing. Each (channel, day) in the body replaces what was stored for it.
+    """
+    import hmac
+
+    from fastapi import HTTPException
+
+    from app.portfolio import channel_store
+
+    from app.config import get_settings
+
+    expected = get_settings().channel_import_token
+    if not expected:
+        raise HTTPException(status_code=404)
+    given = request.headers.get("x-channel-token") or ""
+    if not hmac.compare_digest(given.encode(), expected.encode()):
+        raise HTTPException(status_code=401, detail="bad or missing X-Channel-Token")
+    body = await request.json()
+    try:
+        rows = channel_store.validate((body or {}).get("rows") or [])
+    except channel_store.ImportError_ as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from None
+    result = await channel_store.replace(db, rows)
+    clear_dashboard_cache()
+    return result

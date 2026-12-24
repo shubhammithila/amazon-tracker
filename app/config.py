@@ -162,6 +162,9 @@ class Settings(BaseSettings):
     shiprocket_password: str = ""
     #: Header token for GET /brief/api/{day}. Empty keeps that route switched off (404).
     brief_api_token: str = ""
+    #: Header token (X-Channel-Token) for POST /portfolio/channels/import, the Mac's daily push of
+    #: Flipkart and website sales. Empty keeps that route switched off (404).
+    channel_import_token: str = ""
 
     @property
     def shopify_configured(self) -> bool:
