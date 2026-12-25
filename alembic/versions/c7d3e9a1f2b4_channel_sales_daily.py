@@ -27,6 +27,7 @@ def upgrade() -> None:
         sa.Column("refunded", sa.Numeric(12, 2), nullable=False, server_default="0"),
         sa.Column("fees", sa.Numeric(12, 2), nullable=False, server_default="0"),
         sa.Column("net", sa.Numeric(12, 2), nullable=False, server_default="0"),
+        sa.Column("ad_spend", sa.Numeric(12, 2), nullable=True),
         sa.Column("synced_at", sa.DateTime, nullable=False),
     )
     op.create_index("idx_channel_sales_daily_key", "channel_sales_daily", ["day", "channel", "asin"], unique=True)

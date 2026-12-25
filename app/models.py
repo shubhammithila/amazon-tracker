@@ -1850,9 +1850,10 @@ class GrowthSuggestion(Base):
 class ChannelSalesDaily(Base):
     """Flipkart and website sales for one ASIN on one IST day (Portfolio, owner 24 Dec 2026).
 
-    Pushed by the Mac (`POST /portfolio/channels/import`), already ex-GST: `fees` is every channel
+    Pushed by the server sync job (`POST /portfolio/channels/import`), already ex-GST: `fees` is every channel
     deduction before COGS and ads (Flipkart: price - settlement; website: freight, RTO freight, COD and
-    gateway fees) and `net` = sales - refunded - fees. An import replaces every (channel, day) it carries.
+    gateway fees), `ad_spend` the channel's own ad spend when known, and `net` = sales - refunded - fees
+    - ad_spend. An import replaces every (channel, day) it carries.
     """
     __tablename__ = "channel_sales_daily"
     __table_args__ = (
@@ -1869,4 +1870,7 @@ class ChannelSalesDaily(Base):
     refunded = Column(Numeric(12, 2), nullable=False, default=0)
     fees = Column(Numeric(12, 2), nullable=False, default=0)
     net = Column(Numeric(12, 2), nullable=False, default=0)
+    # Website: Meta (and later Google) spend allocated to this ASIN, owner 25 Dec 2026. NULL = not known
+    # (Flipkart: no ads API), never read as zero. `net` is already after it, like Amazon's netProceeds.
+    ad_spend = Column(Numeric(12, 2), nullable=True)
     synced_at = Column(DateTime, nullable=False, default=datetime.utcnow)

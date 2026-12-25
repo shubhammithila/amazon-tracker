@@ -169,7 +169,7 @@ async def _build_dashboard(
         merges=await merges.load(db),
         other_channels=await channel_store.load(db, window) if summable else {},
     )
-    # Flipkart and website rows are pushed by the Mac each morning: the screen says how far they reach.
+    # Flipkart and website rows are pushed by the server sync job each morning: the screen says how far they reach.
     result["channel_coverage"] = await channel_store.coverage(db)
     result["channel_labels"] = dict(channels_mod.LABELS)
     result["catalogue_source"] = source
@@ -702,7 +702,7 @@ async def export_portfolio(
 
 @router.post("/channels/import")
 async def import_channel_sales(request: Request, db: AsyncSession = Depends(get_db)):
-    """The Mac's daily push of Flipkart and website sales (`channel_sync.py`). Token, not login.
+    """The server sync job's daily push of Flipkart and website sales (`channel_sync.py`). Token, not login.
 
     Off (404) until CHANNEL_IMPORT_TOKEN is set, so a deployment that never configured it exposes
     nothing. Each (channel, day) in the body replaces what was stored for it.

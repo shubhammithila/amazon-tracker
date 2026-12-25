@@ -3,15 +3,17 @@
 "I want to integrate fk and website sales as well in the portfolio app … bifurcation bhi dikhe jab dekhna
 chahe and total dikhe by default." Verdicts use OVERALL sales; profit is shown per channel.
 
-The numbers arrive per day and ASIN from the Mac (`POST /portfolio/channels/import`), already ex-GST, as
+The numbers arrive per day and ASIN from the server sync job (`deploy/channel-sync`, `POST /portfolio/channels/import`), already ex-GST, as
 sales, refunded, fees (every channel deduction before COGS and ads) and net = sales - refunded - fees. Here
 they are only ADDED: each size row keeps its Amazon figures under ``by_channel["amazon"]`` and its top-level
 money and units become the all-channel sums, with every ratio recomputed from those sums (`_sum_sizes`'
 rule). Parents, totals and verdicts are built from the size rows, so they are all-channel without a second
 code path.
 
-Ad spend stays Amazon's: the other channels' ``ad_spend`` is ``None`` (unknown, not zero) and TACOS is
-Amazon ad spend over ALL sales.
+Ad spend: Amazon's from its economics feed; the website's is Meta spend allocated per ASIN by the server
+sync (owner 25 Dec: "website me meta and google spend bhi daal hi do"); Flipkart's stays ``None`` (no ads
+API: unknown, not zero). A size's ``ad_spend`` is every KNOWN channel's spend and TACOS is that over ALL
+sales. An imported ``net`` is already after its own ad spend, as Amazon's netProceeds is.
 """
 from __future__ import annotations
 
@@ -58,7 +60,7 @@ def from_import(row: Mapping) -> dict:
     refunded_units = int(row.get("units_refunded") or 0)
     return part(sales=row.get("sales"), refunded=row.get("refunded"), fees_total=row.get("fees"),
                 net=row.get("net"), units=ordered - refunded_units, units_ordered=ordered,
-                units_refunded=refunded_units)
+                units_refunded=refunded_units, ad_spend=row.get("ad_spend"))
 
 
 def merge_into_size(size: dict, others: Mapping[str, Mapping | None]) -> None:
@@ -76,6 +78,7 @@ def merge_into_size(size: dict, others: Mapping[str, Mapping | None]) -> None:
         size[key] = round(by["amazon"][key] + sum(p[key] for p in extra), 2)
     for key in _UNITS:
         size[key] = by["amazon"][key] + sum(p[key] for p in extra)
+    size["ad_spend"] = round(by["amazon"]["ad_spend"] + sum(p["ad_spend"] or 0 for p in extra), 2)
     fees = dict(size.get("fees") or {})
     for ch in OTHER:
         if ch in by and by[ch]["fees_total"]:

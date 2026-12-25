@@ -14,7 +14,7 @@ _NUM = ("sales", "refunded", "fees", "net")
 
 
 class ImportError_(ValueError):
-    """A row the import refuses, with the reason the Mac job prints."""
+    """A row the import refuses, with the reason the sync job prints."""
 
 
 def validate(rows: Iterable[Mapping]) -> list[dict]:
@@ -36,6 +36,8 @@ def validate(rows: Iterable[Mapping]) -> list[dict]:
             clean = {k: round(float(r.get(k) or 0), 2) for k in _NUM}
             clean.update(units_ordered=int(r.get("units_ordered") or 0),
                          units_refunded=int(r.get("units_refunded") or 0))
+            spend = r.get("ad_spend")
+            clean["ad_spend"] = None if spend is None or spend == "" else round(float(spend), 2)
         except (TypeError, ValueError):
             raise ImportError_(f"row {i}: money and units must be numbers") from None
         out.append({"day": day, "channel": ch, "asin": asin, **clean})
@@ -50,6 +52,8 @@ async def replace(db: AsyncSession, rows: list[dict]) -> dict:
         if key in merged:
             for k in _NUM + ("units_ordered", "units_refunded"):
                 merged[key][k] = round(merged[key][k] + r[k], 2) if k in _NUM else merged[key][k] + r[k]
+            a, b = merged[key].get("ad_spend"), r.get("ad_spend")
+            merged[key]["ad_spend"] = None if a is None and b is None else round((a or 0) + (b or 0), 2)
         else:
             merged[key] = dict(r)
     spans = {(r["channel"], r["day"]) for r in rows}
@@ -63,18 +67,19 @@ async def replace(db: AsyncSession, rows: list[dict]) -> dict:
 
 
 async def load(db: AsyncSession, window: tuple[str, str] | None) -> dict[str, dict[str, dict]]:
-    """``{channel: {asin: {sales, refunded, fees, net, units_ordered, units_refunded}}}`` summed over
-    the window (inclusive). Empty without a window."""
+    """``{channel: {asin: {sales, refunded, fees, net, ad_spend, units_ordered, units_refunded}}}`` summed
+    over the window (inclusive); `ad_spend` is None when no stored day knew it. Empty without a window."""
     if not window:
         return {}
     c = ChannelSalesDaily
     q = (select(c.channel, c.asin, func.sum(c.sales), func.sum(c.refunded), func.sum(c.fees), func.sum(c.net),
-                func.sum(c.units_ordered), func.sum(c.units_refunded))
+                func.sum(c.units_ordered), func.sum(c.units_refunded), func.sum(c.ad_spend), func.count(c.ad_spend))
          .where(c.day >= window[0], c.day <= window[1]).group_by(c.channel, c.asin))
     out: dict[str, dict[str, dict]] = {}
-    for ch, asin, s, rf, fe, ne, uo, ur in (await db.execute(q)).all():
+    for ch, asin, s, rf, fe, ne, uo, ur, ad, n_ad in (await db.execute(q)).all():
         out.setdefault(ch, {})[asin] = {"sales": float(s or 0), "refunded": float(rf or 0),
                                         "fees": float(fe or 0), "net": float(ne or 0),
+                                        "ad_spend": round(float(ad or 0), 2) if n_ad else None,
                                         "units_ordered": int(uo or 0), "units_refunded": int(ur or 0)}
     return out
 

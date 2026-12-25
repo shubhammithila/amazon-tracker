@@ -1004,8 +1004,7 @@ function renderKpis(){
       channel === "all" ? "" : `<div class="mix-legend"><span><i class="mx-${channel}"></i>${CH_LABEL[channel]} only</span></div>`}${mixBar(t)}${channel === "all" && t.by_channel
       ? `<div class="mix-legend">${CH_ORDER.filter(ch => t.by_channel[ch]).map(ch =>
           `<span><i class="mx-${ch}"></i>${CH_LABEL[ch]} ${money(t.by_channel[ch].sales)}</span>`).join("")}</div>` : ""}</div>
-    <div class="kpi warn"><div class="v">${t.ad_spend === null ? "—" : money(t.ad_spend)}</div><div class="k">Ad spend${
-      channel === "flipkart" || channel === "website" ? " (not imported)" : " (Amazon)"}</div></div>
+    <div class="kpi warn"><div class="v">${t.ad_spend === null ? "—" : money(t.ad_spend)}</div><div class="k">${adSpendLabel(channel)}</div></div>
     <div class="kpi ${netCls}"><div class="v">${money(t.net)}</div><div class="k">Net (pre-COGS)</div></div>
     <div class="kpi ${netCls}"><div class="v">${
       t.net_pct === null ? "—" : (t.net_pct*100).toFixed(0)+"%"}</div>
@@ -1320,12 +1319,19 @@ function splitRows(r){
     </tr>`).join("");
 }
 
+/* Where the ad spend on screen comes from: Amazon's ads, the website's Meta spend (owner 25 Dec: "website me
+   meta and google spend bhi daal hi do"; Google has no spend yet), Flipkart's not imported (no ads API). */
+function adSpendLabel(ch){
+  return {all: "Ad spend (Amazon + Meta)", amazon: "Ad spend (Amazon)", website: "Ad spend (Meta)",
+          flipkart: "Ad spend (not imported)"}[ch] || "Ad spend";
+}
+
 function renderChannelCover(){
   const c = data.channel_coverage || {};
   const bits = ["flipkart", "website"].map(ch => c[ch] && c[ch].last
     ? `${CH_LABEL[ch]} to ${localDate(new Date(c[ch].last + "T00:00:00"))}` : `${CH_LABEL[ch]}: not imported yet`);
   $("channel-cover").textContent = bits.join(" · ");
-  $("channel-cover").title = "Flipkart and website sales are sent from the Mac each morning. Website net is before Meta/Google ads; Flipkart fees are estimated from its settlement calculator.";
+  $("channel-cover").title = "Flipkart and website sales are synced on the server each morning. Website net is after its Meta spend (Google: none yet); Flipkart fees are estimated from its settlement calculator and its ad spend is not imported.";
 }
 
 function rows(){
@@ -1411,7 +1417,7 @@ const COLUMN_DEFS = {
   sales:       {num: true, sortKey: "sales", width: 100,
                 row: r => money(r.sales) + mixBar(r), detail: r => money(r.sales), total: t => money(t.sales)},
   ad_spend:    {num: true, sortKey: "ad_spend", width: 100,
-                // A dash, not ₹0, on Flipkart and the website: their ad spend is not imported (yet).
+                // A dash, not ₹0, on Flipkart (its ad spend is not imported); the website shows its Meta spend.
                 row: r => r.ad_spend === null ? '<span class="dim">—</span>' : money(r.ad_spend),
                 detail: r => r.ad_spend === null ? '<span class="dim">—</span>' : money(r.ad_spend),
                 total: t => money(t.spend)},

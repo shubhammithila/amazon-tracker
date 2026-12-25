@@ -50,3 +50,17 @@ async def test_load_sums_the_window_only(db, read_committed):
     got = await read_committed(channel_store.load, ("2026-12-20", "2026-12-21"))
     assert got["flipkart"]["B0FD1BPYT3"]["sales"] == 400.0
     assert got["flipkart"]["B0FD1BPYT3"]["net"] == 280.0
+
+
+async def test_ad_spend_is_stored_and_unknown_stays_unknown(db, read_committed):
+    web = {**ROW, "channel": "website", "ad_spend": 40, "net": 170}
+    await channel_store.replace(db, channel_store.validate([
+        web, {**web, "day": "2026-12-21", "ad_spend": 10}, ROW]))
+    got = await read_committed(channel_store.load, ("2026-12-01", "2026-12-31"))
+    assert got["website"]["B0FD1BPYT3"]["ad_spend"] == 50.0
+    assert got["flipkart"]["B0FD1BPYT3"]["ad_spend"] is None     # never sent -> not known, not 0
+
+
+def test_validate_refuses_text_ad_spend():
+    with pytest.raises(channel_store.ImportError_):
+        channel_store.validate([{**ROW, "ad_spend": "lots"}])

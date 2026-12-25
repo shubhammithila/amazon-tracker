@@ -22,7 +22,7 @@ FUNCTIONS = [
     "esc", "stars", "money", "perKg", "pct", "kg", "acosCell", "verdictClass", "groupFlag", "sizeName",
     "normaliseLayout", "visibleColumns", "cell", "tableMinWidth", "headerHtml", "dataCells",
     "detailCells", "computeTotals", "totalsRow", "sizeRowHtml",
-    "chPart", "project", "mixBar", "splitRows",
+    "chPart", "project", "mixBar", "splitRows", "adSpendLabel",
 ]
 #: The Columns-panel logic, opted into by the panel tests (`run_portfolio_js(..., panel=True)`).
 PANEL_FUNCTIONS = ["columnsPanelHtml", "applyLayout", "moveColumn", "setHidden"]

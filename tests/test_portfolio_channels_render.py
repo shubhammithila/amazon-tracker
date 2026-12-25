@@ -33,3 +33,14 @@ def test_show_split_adds_one_row_per_channel():
 def test_ad_spend_is_a_dash_off_amazon():
     got = run_portfolio_js(ROW + """emit(COLUMN_DEFS.ad_spend.row(project(row, "website")));""")
     assert "—" in got
+
+
+def test_website_shows_its_meta_spend_and_the_kpi_label_names_the_source():
+    got = run_portfolio_js(ROW.replace("refunded: 100, fees_total: 60, ad_spend: null", "refunded: 100, fees_total: 60, ad_spend: 80") + """
+      emit({cell: COLUMN_DEFS.ad_spend.row(project(row, "website")),
+            all: adSpendLabel("all"), web: adSpendLabel("website"), fk: adSpendLabel("flipkart"), amz: adSpendLabel("amazon")});""")
+    assert "—" not in got["cell"] and "80" in got["cell"]
+    assert got["all"] == "Ad spend (Amazon + Meta)"
+    assert got["web"] == "Ad spend (Meta)"
+    assert got["fk"] == "Ad spend (not imported)"
+    assert got["amz"] == "Ad spend (Amazon)"
