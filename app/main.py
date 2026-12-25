@@ -158,8 +158,7 @@ app.include_router(orders.router)
 @app.exception_handler(PlanLocked)
 async def plan_locked_handler(request: Request, exc: PlanLocked):
     """The 9 am-7 pm plan lock (`app.shipment.lock`): 423 Locked, with the words the page shows."""
-    from app.shipment.lock import MESSAGE
-    return JSONResponse({"error": MESSAGE, "locked": True}, status_code=423)
+    return JSONResponse({"error": exc.message, "locked": True}, status_code=423)
 
 
 @app.exception_handler(RedirectException)

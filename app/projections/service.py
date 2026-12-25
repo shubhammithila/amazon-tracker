@@ -24,7 +24,7 @@ from app.models import EconomicsDaily, FbaInventoryRefresh, PortfolioSettings, P
 from app.portfolio import economics
 from app.portfolio import logic as pf_logic
 from app.projections import logic, repository
-from app.shipment.logic import CATEGORY_LABELS
+from app.shipment.logic import CATEGORY_LABELS, line_weight
 
 #: Category display order, the Shipment tab's packing order: Sattu, Chana, Flours, Rice, Seeds,
 #: Rest, then anything unclassified.
@@ -78,6 +78,27 @@ def _config_for(row: dict, stored_by_key: dict, stored_by_name: dict) -> tuple[d
     return logic.GLOBAL_DEFAULTS, "global", None
 
 
+def _amazon_units(size: dict) -> int:
+    """30-day NET units sold on Amazon for one size."""
+    amazon = (size.get("by_channel") or {}).get("amazon")
+    return int((amazon["units"] if amazon else size.get("units")) or 0)
+
+
+def amazon_kg(parent: dict) -> float | None:
+    """Kg ORDERED on Amazon alone: each size's Amazon units x its pack weight. A size with an
+    unknown pack weight is skipped (never 0 kg); no known weight at all is None. A size with no
+    channel split sold only on Amazon."""
+    known = []
+    for s in parent.get("sizes") or []:
+        weight = float(s.get("weight") or 0)
+        if weight <= 0:
+            continue
+        amazon = (s.get("by_channel") or {}).get("amazon")
+        units = amazon["units_ordered"] if amazon else s.get("units_ordered") or 0
+        known.append(line_weight(units, weight))
+    return round(sum(known), 3) if known else None
+
+
 def _rows(d30: dict, d7: dict | None, stored: list[dict], categories: dict, settings: dict) -> list[dict]:
     by_key = {r["product_key"]: r for r in stored if r.get("product_key")}
     by_name = {}
@@ -85,6 +106,7 @@ def _rows(d30: dict, d7: dict | None, stored: list[dict], categories: dict, sett
         if not r.get("product_key"):
             by_name.setdefault(logic.normalize_name(r["parent_product"]), r)
     seven = ({p["parent_asin"]: p.get("weight_ordered_kg") for p in d7["parents"]} if d7 else None)
+    seven_amazon = ({p["parent_asin"]: amazon_kg(p) for p in d7["parents"]} if d7 else None)
 
     out = []
     for p in d30.get("parents") or []:
@@ -96,22 +118,26 @@ def _rows(d30: dict, d7: dict | None, stored: list[dict], categories: dict, sett
         row["kg_7d"] = None if seven is None else (seven.get(row["key"]) or 0.0)
         if row["kg_30d"] is None:
             row["kg_7d"] = None
+        # Amazon alone, for Ideal FBA; the same 7-day rule.
+        row["amazon_kg_30d"] = amazon_kg(p)
+        row["amazon_kg_7d"] = (None if seven_amazon is None or row["amazon_kg_30d"] is None
+                               else (seven_amazon.get(row["key"]) or 0.0))
         config, source, pre_key_id = _config_for(row, by_key, by_name)
         for field in logic.EDITABLE:
             value = config.get(field)
             if value is None:
-                # A product never given its own markup starts from the account-wide one.
-                value = settings["stock_markup"] if field == "stock_markup" else logic.GLOBAL_DEFAULTS[field]
+                value = logic.GLOBAL_DEFAULTS[field]
             row[field] = value
         row["seasonal_impact"] = float(row["seasonal_impact"])
-        row["stock_markup"] = round(float(row["stock_markup"]), 1)
         row["config_source"] = source
         row["pre_key_row"] = pre_key_id
         row.update(logic.compute(row, settings))
         # The sizes behind the row, for the nightly FBA plan (app.shipment.plan_update): it splits
-        # Ideal FBA across them by their 30-day net units x weight.
+        # Ideal FBA across them by their 30-day net units x weight. AMAZON units only (owner, 26 Dec:
+        # "Yes, Amazon sales only"): Ideal FBA is Amazon's, so a size that sells on the website must
+        # not pull FBA stock its way. A size with no channel split sold only on Amazon.
         row["sizes"] = [{"asin": s["asin"], "weight": s.get("weight"),
-                         "units_30d": int(s.get("units") or 0), "active": bool(s.get("active", True)),
+                         "units_30d": _amazon_units(s), "active": bool(s.get("active", True)),
                          "name": s.get("product") or "", "brand": s.get("brand") or ""}
                         for s in p.get("sizes") or [] if s.get("asin")]
         out.append(row)

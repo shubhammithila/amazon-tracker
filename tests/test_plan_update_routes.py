@@ -148,3 +148,14 @@ async def test_run_now_rereads_stale_stock_once(auth_client, db, monkeypatch, ag
     monkeypatch.setattr(type(sched.get_settings()), "spapi_configured", property(lambda self: True))
     r = await auth_client.post("/shipment/plan-update/run", json={})
     assert r.status_code == 200 and calls["read"] == reads
+
+
+def test_deleting_the_plan_shows_the_run_button_and_refreshes_history():
+    """Owner, 26 Dec: after deleting the plan the empty card showed no "Run plan update now" and the
+    history still listed the deleted plan as ACTIVE. The delete must re-render both."""
+    from pathlib import Path
+    html = (Path(__file__).resolve().parent.parent / "templates" / "shipment.html").read_text()
+    start = html.index("async function clearPlan(){")
+    body = html[start:html.index("\n}\n", start)]
+    assert "renderNoPlanUpdate()" in body
+    assert "loadHistory()" in body

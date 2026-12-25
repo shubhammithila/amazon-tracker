@@ -26,6 +26,10 @@ class Settings(BaseSettings):
     # screen (/ops-page) and its documents. Plan editing, verification and GST
     # invoicing stay behind app_password.
     ops_password: str = ""
+    # Opens the 9 am-7 pm plan lock for 30 minutes, or lifts an evening "Lock now" (owner, 26 Dec:
+    # "lock unlock bhi daal do password based"). Separate from every login so it can be given to a
+    # manager. Empty = nobody can unlock (the page says so).
+    plan_unlock_password: str = ""
     # Signs the session cookie. Empty means "not configured", and main.py refuses to
     # start rather than signing with a guessable key — a forged cookie carrying no role
     # resolves to ADMIN by design (that is what keeps every pre-existing session working),
@@ -167,6 +171,9 @@ class Settings(BaseSettings):
     shiprocket_password: str = ""
     #: Header token for GET /brief/api/{day}. Empty keeps that route switched off (404).
     brief_api_token: str = ""
+    #: Header token (X-Channel-Token) for POST /portfolio/channels/import, the Mac's daily push of
+    #: Flipkart and website sales. Empty keeps that route switched off (404).
+    channel_import_token: str = ""
 
     @property
     def shopify_configured(self) -> bool:

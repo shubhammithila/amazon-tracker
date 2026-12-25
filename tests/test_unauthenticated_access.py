@@ -49,6 +49,13 @@ PUBLIC = {
     ("GET", "/health"),
 }
 
+#: Routes authenticated by a HEADER TOKEN instead of a login, because a machine calls them (the Mac's
+#: daily Flipkart/website push). Never redirected to /login; to a visitor without the token they must
+#: answer 401 (token configured) or 404 (route switched off). Asserted in the test below.
+TOKEN_ROUTES = {
+    ("POST", "/portfolio/channels/import"),
+}
+
 
 def _probe_paths():
     """Every route in the app as ``(method, path, probe_url)``, path parameters filled in.
@@ -87,6 +94,14 @@ async def test_every_route_sends_a_signed_out_visitor_to_the_login_page(method, 
     """The whole request surface, one case per route, with no allow-list to keep up to date."""
     if (method, path) in PUBLIC:
         pytest.skip(f"{method} {path} is deliberately public — see PUBLIC")
+    if (method, path) in TOKEN_ROUTES:
+        async with httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app), base_url="http://t"
+        ) as client:
+            response = await client.request(method, probe, json={"rows": []})
+        assert response.status_code in (401, 404), (
+            f"{method} {path} is a token route but answered {response.status_code} without the token")
+        return
 
     async with httpx.AsyncClient(
         transport=httpx.ASGITransport(app=app), base_url="http://t"

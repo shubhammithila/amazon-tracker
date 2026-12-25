@@ -3524,7 +3524,7 @@ async def import_legacy(
 
 # ─── The 9 am-7 pm plan lock and its emergency unlock (owner, 21 Dec 2026) ──────
 # See app/shipment/lock.py. Every signed-in role may READ the lock state (the banner is on every
-# plan screen); only the owner may unlock.
+# plan screen); unlocking needs the unlock password, and anyone may lock.
 
 @router.get("/lock")
 async def lock_state(db: AsyncSession = Depends(get_db), role: str = Depends(require_ops_or_admin)):
@@ -3533,20 +3533,48 @@ async def lock_state(db: AsyncSession = Depends(get_db), role: str = Depends(req
 
 @router.post("/emergency-unlock")
 async def emergency_unlock(request: Request, db: AsyncSession = Depends(get_db),
-                           role: str = Depends(require_admin)):
+                           role: str = Depends(require_ops_or_admin)):
+    """`{"reason", "password"}`. The unlock password (`PLAN_UNLOCK_PASSWORD`), not a login, since
+    26 Dec 2026: inside 9 am-7 pm it opens 30 minutes; outside, it lifts a "Lock now"."""
+    import hmac
     from app.routers.auth import get_current_username
     try:
         body = await request.json()
     except Exception:
         body = {}
+    expected = get_settings().plan_unlock_password or ""
+    if not expected:
+        return JSONResponse({"error": "No unlock password is set on the server (PLAN_UNLOCK_PASSWORD in .env)."},
+                            status_code=503)
     reason = str((body or {}).get("reason") or "").strip()
     if not reason:
         return JSONResponse({"error": "Say why the plan must be changed now."}, status_code=400)
+    given = str((body or {}).get("password") or "")
+    user = get_current_username(request) or role
+    if not hmac.compare_digest(given.encode(), expected.encode()):
+        logger.warning("shipment: wrong plan unlock password from %s", user)
+        return JSONResponse({"error": "Wrong unlock password."}, status_code=403)
+    if not lock.in_locked_window(lock._now()):
+        await lock.lift_manual(db, user)
+        logger.warning("shipment: plan lock lifted by %s: %s", user, reason[:300])
+        return {"ok": True, **(await lock.state(db))}
     if await lock.active_override(db) is not None:
         return JSONResponse({"error": "An emergency unlock is already open."}, status_code=409)
-    row = await lock.start_override(db, reason[:300], get_current_username(request) or role)
+    row = await lock.start_override(db, reason[:300], user)
     logger.warning("shipment: EMERGENCY UNLOCK by %s until %s: %s", row.started_by, row.ends_at, row.reason)
     return {"ok": True, "ends_at": row.ends_at.isoformat() + "Z", **(await lock.state(db))}
+
+
+@router.post("/lock-now")
+async def lock_now(request: Request, db: AsyncSession = Depends(get_db),
+                   role: str = Depends(require_ops_or_admin)):
+    """Close an open unlock at once and, outside 9 am-7 pm, lock the plan until the password or 9 am.
+    Anyone signed in may lock: locking can only make the plan safer."""
+    from app.routers.auth import get_current_username
+    user = get_current_username(request) or role
+    await lock.lock_now(db, user)
+    logger.warning("shipment: plan locked now by %s", user)
+    return {"ok": True, **(await lock.state(db))}
 
 
 # ─── The nightly FBA plan (app.shipment.plan_update) ─────────────────────────

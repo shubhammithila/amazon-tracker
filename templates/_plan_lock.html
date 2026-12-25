@@ -1,47 +1,93 @@
-{# The 9 am-7 pm plan lock banner (app/shipment/lock.py). Included on the Shipment and Projections
-   pages. Shows nothing outside the window. The server enforces the lock; this only explains it. #}
+{# The plan lock banner (app/shipment/lock.py), on the Shipment and Projections pages. The server
+   enforces the lock; this only explains it and offers Lock / Unlock (owner, 26 Dec 2026: "lock
+   unlock bhi daal do password based"). Four states:
+     locked 9 am-7 pm          warn banner, Unlock
+     unlock open (30 min)      red banner, countdown, Lock now
+     locked by "Lock now"      warn banner, Unlock
+     evening, open             one quiet line, Lock now
+   Unlock opens a small inline form: reason + the unlock password (not a login). #}
 <style>
-  #plan-lock { display:flex; align-items:center; gap:10px; padding:8px 12px; margin:0 0 10px; }
-  #plan-lock[hidden] { display:none; }
-  #plan-lock .grow { flex:1; }
+  #plan-lock { display:flex; align-items:center; gap:10px; flex-wrap:wrap; padding:8px 12px; margin:0 0 10px; }
+  #plan-lock[hidden], #plan-lock-form[hidden] { display:none; }
+  #plan-lock.quiet { background:none; border:0; padding:0 0 6px; color:var(--text-muted); font-size:12px; }
+  #plan-lock .grow { flex:1; min-width:220px; }
   #plan-lock button { transition: transform 160ms cubic-bezier(0.23, 1, 0.32, 1); }
   #plan-lock button:active { transform: scale(0.97); }
+  #plan-lock-form { display:flex; align-items:center; gap:8px; flex-wrap:wrap; width:100%; }
+  #plan-lock-form input { padding:6px 8px; font-size:13px; }
+  #plan-lock-form input[name="reason"] { flex:1; min-width:200px; }
+  #plan-lock-err { color:var(--red); font-size:12px; }
 </style>
 <div id="plan-lock" class="banner warn" role="status" aria-live="polite" hidden>
   <span class="grow" id="plan-lock-text"></span>
-  <button class="btn-outline" type="button" id="plan-lock-btn">Emergency unlock</button>
+  <button class="btn-outline" type="button" id="plan-lock-btn">Unlock</button>
+  <button class="btn-outline" type="button" id="plan-lock-now">Lock now</button>
+  <form id="plan-lock-form" hidden autocomplete="off">
+    <input name="reason" type="text" placeholder="Why must the plan change now?" aria-label="Reason" required/>
+    <input name="password" type="password" placeholder="Unlock password" aria-label="Unlock password" autocomplete="off" required/>
+    <button class="btn" type="submit">Unlock</button>
+    <button class="btn-outline" type="button" id="plan-lock-cancel">Cancel</button>
+    <span id="plan-lock-err" role="alert"></span>
+  </form>
 </div>
 <script>
 (() => {
   const box = document.getElementById("plan-lock"), text = document.getElementById("plan-lock-text"),
-        btn = document.getElementById("plan-lock-btn");
-  let ends = null;
+        unlockBtn = document.getElementById("plan-lock-btn"), lockBtn = document.getElementById("plan-lock-now"),
+        form = document.getElementById("plan-lock-form"), err = document.getElementById("plan-lock-err");
+  const minsLeft = iso => Math.max(0, Math.ceil((new Date(iso) - Date.now()) / 60000));
   function paint(s){
-    if(!s || !s.in_window){ box.hidden = true; return; }
+    if(!s){ box.hidden = true; return; }
     box.hidden = false;
-    ends = s.override_ends_at ? new Date(s.override_ends_at) : null;
-    if(ends){
-      const mins = Math.max(0, Math.ceil((ends - Date.now()) / 60000));
+    let canUnlock = false;
+    if(s.override_ends_at){
       box.className = "banner error";
-      text.textContent = `Emergency unlock open: ${mins} min left. Reason: ${s.override_reason || "-"} (${s.override_by || "owner"}). It will appear in tomorrow's brief.`;
-      btn.hidden = true;
-    } else {
+      text.textContent = `Unlock open: ${minsLeft(s.override_ends_at)} min left. Reason: ${s.override_reason || "-"} (${s.override_by || "owner"}). It will appear in tomorrow's brief.`;
+    } else if(s.manual_until){
+      box.className = "banner warn";
+      text.textContent = `Plan locked by ${s.manual_by || "owner"} until 9 am. Plan and Projections edits need the unlock password.`;
+      canUnlock = true;
+    } else if(s.locked){
       box.className = "banner warn";
       text.textContent = "Plan locked until 7 pm. Packing, shipments and invoices still work; plan and Projections edits wait for the evening.";
-      btn.hidden = false;
+      canUnlock = true;
+    } else {
+      box.className = "quiet";
+      text.textContent = "Plan open for edits until 9 am.";
     }
+    unlockBtn.hidden = !canUnlock || !form.hidden;
+    lockBtn.hidden = canUnlock;
+    if(!canUnlock) form.hidden = true;
   }
   async function load(){
     try { const r = await fetch("/shipment/lock", {redirect: "manual"}); if(r.ok) paint(await r.json()); } catch(e){}
   }
-  btn.addEventListener("click", async () => {
-    const reason = prompt("Emergency unlock for 30 minutes. Why must the plan change now?");
-    if(!reason || !reason.trim()) return;
+  unlockBtn.addEventListener("click", () => {
+    form.hidden = false; unlockBtn.hidden = true; err.textContent = "";
+    form.elements.reason.focus();
+  });
+  document.getElementById("plan-lock-cancel").addEventListener("click", () => {
+    form.reset(); form.hidden = true; unlockBtn.hidden = false; err.textContent = "";
+  });
+  form.addEventListener("submit", async ev => {
+    ev.preventDefault();
+    err.textContent = "";
+    const body = {reason: form.elements.reason.value.trim(), password: form.elements.password.value};
     const r = await fetch("/shipment/emergency-unlock", {method: "POST", headers: {"Content-Type": "application/json"},
-                                                       body: JSON.stringify({reason})});
+                                                       body: JSON.stringify(body)});
     const j = await r.json().catch(() => ({}));
-    if(!r.ok){ alert(j.error || "Only the owner can unlock."); return; }
+    form.elements.password.value = "";
+    if(!r.ok){ err.textContent = j.error || "Could not unlock."; form.elements.password.focus(); return; }
+    form.reset(); form.hidden = true;
     paint(j);
+    document.dispatchEvent(new CustomEvent("plan-lock-changed", {detail: j}));
+  });
+  lockBtn.addEventListener("click", async () => {
+    const r = await fetch("/shipment/lock-now", {method: "POST"});
+    const j = await r.json().catch(() => ({}));
+    if(!r.ok){ alert(j.error || "Could not lock."); return; }
+    paint(j);
+    document.dispatchEvent(new CustomEvent("plan-lock-changed", {detail: j}));
   });
   load(); setInterval(load, 30000);
 })();

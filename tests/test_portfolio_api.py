@@ -1241,3 +1241,22 @@ def test_the_screen_holds_no_SECOND_copy_of_the_instant_rule():
         "no way to fill it"
     )
     assert "needsFetch ?" in bar
+
+
+async def test_flipkart_and_website_rows_reach_the_dashboard(auth_client, db):
+    """Owner 24 Dec 2026: total by default, split on request. The stored Flipkart row is added to its
+    ASIN's sales and carried under `by_channel`, and the payload says how far each channel reaches."""
+    from app.portfolio import channel_store
+
+    await _seed_snapshot(db)
+    before = (await auth_client.get("/portfolio")).json()
+    size = next(s for p in before["parents"] for s in p["sizes"] if s["sales"] > 0)
+    await channel_store.replace(db, channel_store.validate([{
+        "day": WINDOW[1], "channel": "flipkart", "asin": size["asin"], "sales": 1000, "refunded": 0,
+        "fees": 300, "net": 700, "units_ordered": 3, "units_refunded": 0}]))
+    after = (await auth_client.get("/portfolio")).json()
+    got = next(s for p in after["parents"] for s in p["sizes"] if s["asin"] == size["asin"])
+    assert round(got["sales"], 2) == round(size["sales"] + 1000, 2)
+    assert got["by_channel"]["flipkart"]["net"] == 700.0
+    assert round(after["totals"]["sales"], 2) == round(before["totals"]["sales"] + 1000, 2)
+    assert after["channel_coverage"]["flipkart"]["last"] == WINDOW[1]

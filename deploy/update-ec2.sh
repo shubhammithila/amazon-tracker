@@ -366,8 +366,14 @@ def indexes(table):
 
 if not tables:
     print("")                                       # empty: migrate from scratch
+elif "plan_update_run" in tables and "safety_days" in cols("projection_row"):
+    print("e7f1a3c5b9d2")                           # head: planner + Projections branches joined
+elif "projection_row" in tables and "safety_days" in cols("projection_row"):
+    print("d4a8c2e6f1b9")                           # FBA safety days (Projections)
+elif "channel_sales_daily" in tables:
+    print("c7d3e9a1f2b4")                           # Flipkart + website sales (Portfolio)
 elif "plan_update_run" in tables:
-    print("f6c0e5b8a2d7")                           # head: nightly plan update
+    print("f6c0e5b8a2d7")                           # nightly plan update
 elif "released_from_hold" in cols("shipment_packing_days"):
     print("e5b9d4a7f1c6")                           # hold rule removed, held days released
 elif "plan_lock_override" in tables:

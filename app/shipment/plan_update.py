@@ -189,7 +189,8 @@ async def _run(db, *, source, force, dry, started) -> dict:
                                       .where(ShipmentPackingDay.plan_id == plan.id))).scalars())
 
     stock_rows = await inv_repo.rows_for(db, good.id)
-    have = daily_plan.have_units(inv_logic.units_by_asin(stock_rows), days, good.started_at)
+    fba_held = inv_logic.units_by_asin(stock_rows)
+    have = daily_plan.have_units(fba_held, days, good.started_at)
     force_set = set((await db.execute(select(PlanForceInclude.asin))).scalars())
     skus = _fba_skus(stock_rows, sheet, items)
     lines = daily_plan.compute(products, have, skus, force_set)
@@ -219,7 +220,7 @@ async def _run(db, *, source, force, dry, started) -> dict:
             plan = await repository.create_plan(db, [], label=f"Daily plan {_now():%Y-%m-%d}",
                                                 status=repository.STATUS_ACTIVE)
             created_plan = True
-        changed = await _write(db, plan.id, items, by_asin, sheet, products, source, skus)
+        changed = await _write(db, plan.id, items, by_asin, sheet, products, source, skus, fba_held)
 
     await _record(db, status="ok", reason="Created the active plan." if created_plan else None,
                   source=source, dry=dry, forced=force, started=started, stock_id=good.id,
@@ -229,10 +230,22 @@ async def _run(db, *, source, force, dry, started) -> dict:
             "lines": [_line_dict(l) for l in by_asin.values()]}
 
 
-async def _write(db, plan_id, items, by_asin, sheet, products, source, skus) -> int:
+def _columns(asin: str, line, units_30d: dict[str, int], fba_held: dict[str, int]) -> dict:
+    """The weekly plan's columns, filled from the nightly figures (owner, 26 Dec: "sales and
+    projection fba stock is not displaying"): Sales = 30-day units, Proj = target units, FBA Stock =
+    units in the stock reading, Deficit = target - have."""
+    target = line.target_units if line else 0
+    have = line.have_units if line else 0
+    return {"sales_7d": int(units_30d.get(asin, 0)), "projection": int(target),
+            "fba_stock": int(fba_held.get(asin, 0)), "deficit": int(target - (have or 0))}
+
+
+async def _write(db, plan_id, items, by_asin, sheet, products, source, skus, fba_held=None) -> int:
     now = _now()
+    fba_held = fba_held or {}
     names = {s["asin"]: (s.get("name") or p["product"], s.get("brand") or "")
              for p in products for s in p["sizes"]}
+    units_30d = {s["asin"]: int(s.get("units_30d") or 0) for p in products for s in p["sizes"]}
     changed = 0
     seen_products: dict[str, str] = {}
     for asin, item in items.items():
@@ -247,6 +260,8 @@ async def _write(db, plan_id, items, by_asin, sheet, products, source, skus) -> 
         item.plan_reason = line.reason if line else NOT_IN_PROJECTIONS
         item.urgent = bool(line and line.urgent)
         item.cover_days = line.cover_days if line else None
+        for column, value in _columns(asin, line, units_30d, fba_held).items():
+            setattr(item, column, value)
         item.updated_at = now
         item.updated_by = source
         if line and not item.fba_sku and skus.get(asin):
@@ -266,7 +281,7 @@ async def _write(db, plan_id, items, by_asin, sheet, products, source, skus) -> 
         db.add(ShipmentPlanItem(
             plan_id=plan_id, asin=asin, fba_sku=skus.get(asin) or "", brand=brand,
             item=product, sort_product=key, brand_rank=logic.brand_rank_for(brand),
-            weight=weight or 0, sales_7d=0, projection=0, fba_stock=0, deficit=0,
+            weight=weight or 0, **_columns(asin, line, units_30d, fba_held),
             shipment_plan=line.to_ship, available=0, s=False, m=False, b=False,
             target_units=line.target_units, have_units=line.have_units,
             share=round(line.share, 4), plan_reason=line.reason, urgent=line.urgent,

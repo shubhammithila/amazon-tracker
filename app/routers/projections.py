@@ -3,7 +3,7 @@
 Rebuilt 12 Oct 2026. The Business Report CSV upload, the "manual" sales mode, the per-row reset and
 remove controls and the Sunday refresh job are all gone: sales are read live every time (see
 `app.projections.service`), and the only things the owner edits are a product's seasonal factor and
-its four lead times, plus the account-wide settings (7-day weight, growth, markup, slips).
+its four lead times, plus the account-wide settings (7-day weight, growth, slips).
 """
 from __future__ import annotations
 
@@ -64,8 +64,7 @@ async def save(request: Request, body: dict = Body(...), db: AsyncSession = Depe
             if error:
                 return JSONResponse({"error": f"{row['product']}: {error}"}, status_code=400)
             number = float(value)
-            values[field] = (round(number, 1) if field == "stock_markup"
-                             else number if field == "seasonal_impact" else int(number))
+            values[field] = number if field == "seasonal_impact" else int(number)
         if values:
             cleaned.append((row, values))
     user = get_current_username(request) or ""
@@ -90,11 +89,12 @@ async def get_settings(db: AsyncSession = Depends(get_db),
 async def set_settings(request: Request, body: dict = Body(...), db: AsyncSession = Depends(get_db),
                        grant=Depends(require_area(permissions.PROJECTIONS)),
                        _unlocked: None = Depends(lock.require_unlocked)):
-    """`{"seven_day_weight": 0.6, ...}`, or `{"reset": true}` for the defaults. All-or-nothing."""
+    """`{"global_growth_rate": 0.3, ...}`, or `{"reset": true}` for the defaults. All-or-nothing."""
     values = dict(logic.DEFAULT_SETTINGS) if body.get("reset") else {k: v for k, v in body.items()}
-    # Markup is per product since 21 Dec 2026 (the Markup column); the stored account-wide value is
-    # only the starting point for a product never saved, and is no longer changed from this bar.
+    # The stock markup and the 7-day weight were removed on 25 Dec 2026; an old page sending
+    # them is ignored rather than refused.
     values.pop("stock_markup", None)
+    values.pop("seven_day_weight", None)
     for key, value in values.items():
         error = logic.setting_error(key, value)
         if error:
@@ -128,6 +128,7 @@ def _table(data: dict, category: str | None, *, full: bool):
                  Column("seasonal_impact", "Seasonal", "times"),
                  Column("supplier_to_wh", "Supplier→WH (d)", "int"), Column("packing", "Packing (d)", "int"),
                  Column("wh_to_ixd", "WH→IXD (d)", "int"), Column("ixd_to_fba", "IXD→FBA (d)", "int"),
+                 Column("safety_days", "FBA safety (d)", "int"),
                  Column("lead_total", "Lead total (d)", "days"), Column("buffer_days", "WH buffer (d)", "days"),
                  Column("ideal_wh", "Ideal WH", "kg")]
     cols += [Column("total_stock", "Total stock to hold", "kg"), Column("fba_kg", "In FBA / transit", "kg"),

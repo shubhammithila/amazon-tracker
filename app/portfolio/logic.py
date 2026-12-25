@@ -33,6 +33,7 @@ import re
 from collections.abc import Mapping, Sequence
 from datetime import date
 
+from app.portfolio import channels as channels_mod
 from app.portfolio import merges as merges_mod
 
 # ─── Verdicts ────────────────────────────────────────────────────────────────
@@ -1096,8 +1097,13 @@ def portfolio(
     include_inactive: bool = False,
     flavour_keys: Mapping[str, str] | None = None,
     merges: Mapping[str, str] | None = None,
+    other_channels: Mapping[str, Mapping[str, Mapping]] | None = None,
 ) -> dict:
     """The whole dashboard: parent products, their sizes, verdicts and totals.
+
+    ``other_channels`` (``{"flipkart": {asin: row}, "website": {asin: row}}``, from
+    `repository.load_channel_sales`) adds Flipkart and website figures to each size; see
+    `app.portfolio.channels`. Every row then carries ``by_channel`` and its money is all-channel.
 
     ``flavour_keys`` (child ASIN -> flavour id, `repository.flavour_keys`) splits a multi-flavour
     Amazon parent into one row per flavour. Without it a parent holds all its flavours, grouped.
@@ -1134,6 +1140,11 @@ def portfolio(
     by_parent: dict[str, dict] = {}
     unmatched: set[str] = set()
 
+    other_channels = other_channels or {}
+    seen_asins = {(e.get("childAsin") or "").strip().upper() for e in econ_rows}
+    off_amazon = sorted({a for rows in other_channels.values() for a in rows} - seen_asins)
+    econ_rows = list(econ_rows) + [
+        channels_mod.other_only_econ(a, catalogue.get(a)) for a in off_amazon if a in catalogue]
     for econ in econ_rows:
         size = size_row(econ, catalogue, ads_by_asin)
         if not size["asin"]:
@@ -1141,6 +1152,8 @@ def portfolio(
         if not size["known"]:
             unmatched.add(size["asin"])
         size["channels"] = channels.get(size["asin"]) or {}
+        channels_mod.merge_into_size(
+            size, {ch: rows.get(size["asin"]) for ch, rows in other_channels.items()})
 
         # Through the owner's family merges (`app.portfolio.merges`): a split child rejoins its family.
         family_asin = merges_mod.family_of(size["asin"], size["parent_asin"], merges)
@@ -1455,6 +1468,7 @@ def _sum_sizes(sizes: Sequence[Mapping]) -> dict:
             fees[name] = round(fees.get(name, 0.0) + _num(amount), 2)
 
     return {
+        "by_channel": channels_mod.sum_by_channel(sizes),
         "sales": sales,
         "ad_spend": ads,
         "net": net,

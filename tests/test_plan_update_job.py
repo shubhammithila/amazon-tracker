@@ -272,3 +272,20 @@ async def test_products_come_from_projections_with_inactive_rows(db, monkeypatch
     assert products == [{"parent_asin": "B0PARENT01", "product": "Chana Sattu", "ideal_fba": 12.5,
                          "lead_total": 22, "sizes": [{"asin": A1, "weight": 1.0, "units_30d": 40, "active": True}]}]
     assert got_sheet[A1]["fba_sku"] == "MF-CH-1KG"
+
+
+async def test_the_sales_projection_stock_and_deficit_columns_are_filled(db, plan_factory, products,
+                                                                         read_committed):
+    """Owner, 26 Dec: "sales and projection fba stock is not displaying". Every nightly run fills the
+    old weekly columns: Sales = 30-day units, Proj = target units, FBA Stock = units in the stock
+    reading, Deficit = target - have. Rows it inserts and rows it updates alike."""
+    plan = await plan_factory(items=[dict(ITEMS[0])])                      # A1 exists, A2 is new
+    await _stock(db, rows=[(A1, "MF-CH-1KG", 40), (A2, "MF-CH-500G", 100)])
+    assert (await plan_update.run(db, source="nightly"))["status"] == "ok"
+    items = await _items(read_committed, plan.id)
+    for asin, units_30d, held in ((A1, 240, 40), (A2, 120, 100)):
+        i = items[asin]
+        assert i.sales_7d == units_30d, asin
+        assert i.projection == i.target_units, asin
+        assert i.fba_stock == held, asin
+        assert i.deficit == i.target_units - i.have_units, asin

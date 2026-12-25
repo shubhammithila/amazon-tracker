@@ -1112,8 +1112,10 @@ class ProjectionRow(Base):
     ixd_to_fba = Column(Integer, default=5)
     wh_buffer_days = Column(Numeric(6, 1), default=10)
     seasonal_impact = Column(Numeric(6, 2), default=1.0)
-    #: Per product since 21 Dec 2026; NULL = the account-wide `stock_markup` setting.
+    #: Unused since 25 Dec 2026 (markup removed); kept because the deploy detector reads it.
     stock_markup = Column(Numeric(3, 1))
+    #: Extra days of Amazon sales held at FBA on top of the lead time (25 Dec 2026). NULL = 7.
+    safety_days = Column(Integer)
     #: True when no `projection_defaults.json` entry matched this parent's name. See class docstring.
     needs_review = Column(Boolean, default=False, nullable=False)
 
@@ -1914,3 +1916,32 @@ class GrowthSuggestion(Base):
     reason = Column(String(300))
     bids_json = Column(Text)
     found_at = Column(DateTime)
+
+
+class ChannelSalesDaily(Base):
+    """Flipkart and website sales for one ASIN on one IST day (Portfolio, owner 24 Dec 2026).
+
+    Pushed by the server sync job (`POST /portfolio/channels/import`), already ex-GST: `fees` is every channel
+    deduction before COGS and ads (Flipkart: price - settlement; website: freight, RTO freight, COD and
+    gateway fees), `ad_spend` the channel's own ad spend when known, and `net` = sales - refunded - fees
+    - ad_spend. An import replaces every (channel, day) it carries.
+    """
+    __tablename__ = "channel_sales_daily"
+    __table_args__ = (
+        Index("idx_channel_sales_daily_key", "day", "channel", "asin", unique=True),
+    )
+
+    id = Column(Integer, primary_key=True)
+    day = Column(String(10), nullable=False)          # YYYY-MM-DD, IST
+    channel = Column(String(12), nullable=False)      # flipkart | website
+    asin = Column(String(10), nullable=False)
+    units_ordered = Column(Integer, nullable=False, default=0)
+    units_refunded = Column(Integer, nullable=False, default=0)
+    sales = Column(Numeric(12, 2), nullable=False, default=0)
+    refunded = Column(Numeric(12, 2), nullable=False, default=0)
+    fees = Column(Numeric(12, 2), nullable=False, default=0)
+    net = Column(Numeric(12, 2), nullable=False, default=0)
+    # Website: Meta (and later Google) spend allocated to this ASIN, owner 25 Dec 2026. NULL = not known
+    # (Flipkart: no ads API), never read as zero. `net` is already after it, like Amazon's netProceeds.
+    ad_spend = Column(Numeric(12, 2), nullable=True)
+    synced_at = Column(DateTime, nullable=False, default=datetime.utcnow)

@@ -70,6 +70,17 @@ h2{font-size:19px;font-weight:600;margin-bottom:2px}
 #progress-label{font-size:12px;color:var(--text-muted)}
 
 .kpis{display:flex;gap:10px;flex-wrap:wrap;margin-bottom:10px}
+/* Channel mix (owner 24 Dec 2026). Three fixed colours with a legend in the KPI strip; no motion, since the
+   switch is pressed many times a session. */
+.mix{display:flex;gap:2px;height:4px;border-radius:2px;overflow:hidden;margin-top:4px;min-width:60px}
+.mix span{display:block;height:100%}
+.mx-amazon{background:var(--ch-amazon)}.mx-flipkart{background:var(--ch-flipkart)}.mx-website{background:var(--ch-website)}
+.mix-legend{display:flex;gap:10px;font-size:11px;color:var(--text-muted);margin-top:6px;flex-wrap:wrap}
+.mix-legend i{display:inline-block;width:8px;height:8px;border-radius:2px;margin-right:4px;vertical-align:-1px}
+.split-toggle{display:inline-flex;align-items:center;gap:6px;font-size:13px;color:var(--text-muted);cursor:pointer}
+.ch-cover{font-size:12px}
+tbody tr.chrow td{font-size:12px;color:var(--text-muted)}
+.chrow .chname{padding-left:24px;display:inline-block}
 /* Figures being replaced by a load in flight: dimmed, not blanked, so the page never jumps. */
 #kpis.loading, #table-area.loading{opacity:.55;transition:opacity .12s}
 .kpi{flex:1 1 130px;background:var(--surface);border:1px solid var(--border);border-radius:10px;padding:10px 12px}
@@ -445,6 +456,16 @@ th.sortable:focus-visible{outline:2px solid var(--accent);outline-offset:-2px}
          question, so the grain belongs next to the filter.
          SKUs is also where the merchant/FBA split lives now that the size rows are plain — the
          title says so, because information that moved without a signpost is information lost. -->
+    <!-- Channels (owner 24 Dec 2026): the total by default, one channel or the split on request.
+         Not remembered on purpose: "total dikhe by default". -->
+    <div class="seg" id="channel-toggle" role="group" aria-label="Channel">
+      <button class="seg-btn on" data-ch="all" aria-pressed="true">All channels</button>
+      <button class="seg-btn" data-ch="amazon" aria-pressed="false">Amazon</button>
+      <button class="seg-btn" data-ch="flipkart" aria-pressed="false">Flipkart</button>
+      <button class="seg-btn" data-ch="website" aria-pressed="false">Website</button>
+    </div>
+    <label class="split-toggle"><input type="checkbox" id="split-toggle"/> Show split</label>
+    <span class="dim ch-cover" id="channel-cover"></span>
     <div class="seg" id="view-toggle">
       <button class="seg-btn on" data-view="products">Products</button>
       <button class="seg-btn" data-view="skus"
@@ -814,6 +835,7 @@ function render(){
   if(!data) return;
   renderSubtitle();
   renderBanners();
+  renderChannelCover();
   renderKpis();
   renderCategories();
   renderInactiveButton();
@@ -975,11 +997,14 @@ function renderBanners(){
    carries every figure. The measured point that TACOS 33.1% against ACOS 89.9% is a GAP worth
    seeing survives — per product, which is the grain where the gap can be acted on. */
 function renderKpis(){
-  const t = data.totals;
+  const t = project(data.totals, channel);
   const netCls = (t.net_pct !== null && t.net_pct < 0) ? "bad" : "good";
   $("kpis").innerHTML = `
-    <div class="kpi"><div class="v">${money(t.sales)}</div><div class="k">Sales (ex-GST)</div></div>
-    <div class="kpi warn"><div class="v">${money(t.ad_spend)}</div><div class="k">Ad spend</div></div>
+    <div class="kpi"><div class="v">${money(t.sales)}</div><div class="k">Sales (ex-GST)</div>${
+      channel === "all" ? "" : `<div class="mix-legend"><span><i class="mx-${channel}"></i>${CH_LABEL[channel]} only</span></div>`}${mixBar(t)}${channel === "all" && t.by_channel
+      ? `<div class="mix-legend">${CH_ORDER.filter(ch => t.by_channel[ch]).map(ch =>
+          `<span><i class="mx-${ch}"></i>${CH_LABEL[ch]} ${money(t.by_channel[ch].sales)}</span>`).join("")}</div>` : ""}</div>
+    <div class="kpi warn"><div class="v">${t.ad_spend === null ? "—" : money(t.ad_spend)}</div><div class="k">${adSpendLabel(channel)}</div></div>
     <div class="kpi ${netCls}"><div class="v">${money(t.net)}</div><div class="k">Net (pre-COGS)</div></div>
     <div class="kpi ${netCls}"><div class="v">${
       t.net_pct === null ? "—" : (t.net_pct*100).toFixed(0)+"%"}</div>
@@ -1230,8 +1255,88 @@ function passesFilters(row){
   });
 }
 
+/* ── Channels ────────────────────────────────────────────────────────────────
+   The server sends every row with all-channel figures and the same figures per channel under
+   `by_channel` (app/portfolio/channels.py). Picking a channel PROJECTS a row onto that channel's part,
+   so every column, sort, filter and the totals row read the one channel without a second set of
+   renderers. Verdicts stay on overall sales (owner's rule), so they do not change with the switch. */
+let channel = "all";
+let showSplit = false;
+const CH_ORDER = ["amazon", "flipkart", "website"];
+const CH_LABEL = {amazon: "Amazon", flipkart: "Flipkart", website: "Website"};
+
+function chPart(r, ch){
+  const p = (r.by_channel || {})[ch];
+  const zero = {sales: 0, refunded: 0, fees_total: 0, net: 0, units: 0, units_ordered: 0, units_refunded: 0,
+                ad_spend: ch === "amazon" ? 0 : null, net_pct: null, refunds_pct: null, fees_pct: null,
+                tacos: null, returns_pct: null};
+  return p || zero;
+}
+
+function project(r, ch){
+  if(ch === "all" || !r) return r;
+  const p = chPart(r, ch);
+  const out = {...r, ...p};
+  if(ch !== "amazon"){
+    Object.assign(out, {ads_cost: 0, ad_attributed_sales: 0, acos: null, acos_infinite: false});
+  }
+  if(r.sizes) out.sizes = r.sizes.map(s => project(s, ch));
+  if(r.flavour_groups) out.flavour_groups = r.flavour_groups.map(g => project(g, ch));
+  // Weight sold for this channel: units x pack size on a size, the sum of the sizes above it.
+  if(r.weight){
+    out.weight_kg = Math.round(p.units * r.weight * 1000) / 1000;
+    out.weight_ordered_kg = Math.round(p.units_ordered * r.weight * 1000) / 1000;
+    out.net_weighed = p.net;
+  } else if(out.sizes){
+    const known = out.sizes.filter(s => s.weight_kg !== null && s.weight_kg !== undefined);
+    out.weight_kg = known.length ? known.reduce((a, s) => a + s.weight_kg, 0) : null;
+    const ko = out.sizes.filter(s => s.weight_ordered_kg !== null && s.weight_ordered_kg !== undefined);
+    out.weight_ordered_kg = ko.length ? ko.reduce((a, s) => a + s.weight_ordered_kg, 0) : null;
+    out.net_weighed = known.reduce((a, s) => a + n(s.net_weighed), 0);
+  }
+  out.net_per_kg = out.weight_kg ? Math.round(out.net_weighed / out.weight_kg * 100) / 100 : null;
+  return out;
+}
+
+/* The three-colour bar under a Sales figure, in the All view only, when more than one channel sold. */
+function mixBar(r){
+  if(channel !== "all" || !r || !r.by_channel) return "";
+  const parts = CH_ORDER.map(ch => [ch, Math.max(0, n((r.by_channel[ch] || {}).sales))]);
+  const total = parts.reduce((a, [, v]) => a + v, 0);
+  if(!total || parts.filter(([, v]) => v > 0).length < 2) return "";
+  const tip = parts.filter(([, v]) => v > 0)
+    .map(([ch, v]) => `${CH_LABEL[ch]} ${money(v)} (${Math.round(v / total * 100)}%)`).join(", ");
+  return `<div class="mix" title="${esc(tip)}">${parts.filter(([, v]) => v > 0)
+    .map(([ch, v]) => `<span class="mx-${ch}" style="width:${(v / total * 100).toFixed(1)}%"></span>`).join("")}</div>`;
+}
+
+/* "Show split": one small row per channel under a product (or pack size), All view only. */
+function splitRows(r){
+  if(!showSplit || channel !== "all" || !r || !r.by_channel) return "";
+  return CH_ORDER.filter(ch => r.by_channel[ch]).map(ch => `<tr class="chrow">
+      <td data-col="product"><span class="chname"><i class="mx-${ch}" style="display:inline-block;width:8px;height:8px;border-radius:2px;margin-right:6px"></i>${CH_LABEL[ch]}</span></td>
+      ${detailCells(project(r, ch))}
+    </tr>`).join("");
+}
+
+/* Where the ad spend on screen comes from: Amazon's ads, the website's Meta spend (owner 25 Dec: "website me
+   meta and google spend bhi daal hi do"; Google has no spend yet), Flipkart's not imported (no ads API). */
+function adSpendLabel(ch){
+  return {all: "Ad spend (Amazon + Meta)", amazon: "Ad spend (Amazon)", website: "Ad spend (Meta)",
+          flipkart: "Ad spend (not imported)"}[ch] || "Ad spend";
+}
+
+function renderChannelCover(){
+  const c = data.channel_coverage || {};
+  const bits = ["flipkart", "website"].map(ch => c[ch] && c[ch].last
+    ? `${CH_LABEL[ch]} to ${localDate(new Date(c[ch].last + "T00:00:00"))}` : `${CH_LABEL[ch]}: not imported yet`);
+  $("channel-cover").textContent = bits.join(" · ");
+  $("channel-cover").title = "Flipkart and website sales are synced on the server each morning. Website net is after its Meta spend (Google: none yet); Flipkart fees are estimated from its settlement calculator and its ad spend is not imported.";
+}
+
 function rows(){
-  return view === "skus" ? (data.skus || []) : (data.parents || []);
+  const list = view === "skus" ? (data.skus || []) : (data.parents || []);
+  return channel === "all" ? list : list.map(r => project(r, channel));
 }
 
 function visible(){
@@ -1310,9 +1415,11 @@ const COLUMN_DEFS = {
                     flag ? ` <span class="gflag" title="${esc(flag)}">${ico("alert")}</span>` : ""}`; },
                 detail: () => "", total: () => ""},
   sales:       {num: true, sortKey: "sales", width: 100,
-                row: r => money(r.sales), detail: r => money(r.sales), total: t => money(t.sales)},
+                row: r => money(r.sales) + mixBar(r), detail: r => money(r.sales), total: t => money(t.sales)},
   ad_spend:    {num: true, sortKey: "ad_spend", width: 100,
-                row: r => money(r.ad_spend), detail: r => money(r.ad_spend),
+                // A dash, not ₹0, on Flipkart (its ad spend is not imported); the website shows its Meta spend.
+                row: r => r.ad_spend === null ? '<span class="dim">—</span>' : money(r.ad_spend),
+                detail: r => r.ad_spend === null ? '<span class="dim">—</span>' : money(r.ad_spend),
                 total: t => money(t.spend)},
   // **Shares of SALES, reading as Amazon's own sum**: 100% − Refunds % − Amazon fees % − TACOS = Net %.
   refunds_pct: {num: true, sortKey: "refunds_pct", width: 85,
@@ -1717,7 +1824,7 @@ function renderTable(){
           ${esc(s.product)} <span class="brand">${esc(sizeName(s))}</span>
           <span class="asin">${esc(s.asin)}</span></td>
         ${dataCells(s)}
-      </tr>`;
+      </tr>${splitRows(s)}`;
       if(isOpen){
         html += `<tr class="size"><td colspan="${visibleColumns().length}">
           <div class="reason"><strong>Why ${esc(s.verdict)}:</strong> ${esc(s.verdict_reason)}</div>
@@ -1747,7 +1854,7 @@ function renderTable(){
           ${flav ? `<span class="fcount" title="${esc(p.flavours.join(", "))}">${flav} flavours
             &times; ${p.sizes.length} sizes</span>` : ""}</td>
         ${dataCells(p)}
-      </tr>`;
+      </tr>${splitRows(p)}`;
 
       if(!isOpen) return;
 
@@ -2009,6 +2116,18 @@ $("window-bar").addEventListener("click", async e => {
     startRefresh(window_);
   }
 });
+
+/* ── The channel switch and "Show split" ────────────────────────────────────── */
+$("channel-toggle").addEventListener("click", e => {
+  const btn = e.target.closest("[data-ch]");
+  if(!btn || btn.dataset.ch === channel) return;
+  channel = btn.dataset.ch;
+  [...$("channel-toggle").children].forEach(b => {
+    b.classList.toggle("on", b === btn); b.setAttribute("aria-pressed", String(b === btn)); });
+  $("split-toggle").closest("label").hidden = channel !== "all";
+  render();
+});
+$("split-toggle").addEventListener("change", e => { showSplit = e.target.checked; renderTable(); });
 
 /* ── The view toggle ────────────────────────────────────────────────────────── */
 $("view-toggle").addEventListener("click", e => {

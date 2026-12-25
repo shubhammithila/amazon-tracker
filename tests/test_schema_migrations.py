@@ -427,10 +427,15 @@ def _recent_revisions() -> list[str]:
     cfg = Config(str(REPO_ROOT / "alembic.ini"))
     cfg.set_main_option("script_location", str(REPO_ROOT / "alembic"))
     script = ScriptDirectory.from_config(cfg)
-    chain, rev = [], script.get_current_head()
-    while rev and len(chain) < RECENT_REVISIONS:
+    # Breadth-first so a merge revision (a tuple of parents) brings in BOTH branches.
+    chain, queue = [], [script.get_current_head()]
+    while queue and len(chain) < RECENT_REVISIONS:
+        rev = queue.pop(0)
+        if not rev or rev in chain:
+            continue
         chain.append(rev)
-        rev = script.get_revision(rev).down_revision
+        down = script.get_revision(rev).down_revision
+        queue.extend(down if isinstance(down, (tuple, list)) else [down])
     return chain
 
 

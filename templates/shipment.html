@@ -569,6 +569,8 @@ async function load(){
 }
 
 function isDraft(){ return !!plan && plan.status === "draft"; }
+/* A plan the nightly update writes (its rows carry a reason) shows 30-day sales; a weekly CSV plan 7-day. */
+function dailyPlan(){ return items.some(i => i.plan_reason); }
 
 function adopt(data){
   plan = data.plan;
@@ -1799,7 +1801,7 @@ function renderHead(){
     <th class="freeze freeze-name">Item</th><th class="freeze freeze-wt">Wt</th>
     <th class="col-smb freeze freeze-s">S</th><th class="col-smb freeze freeze-m">M</th><th class="col-smb freeze freeze-b">B</th>
     <th class="freeze freeze-brand">Brand</th><th title="Amazon's upload keys on this, not the ASIN — click to fill a missing one">Merchant SKU</th><th>ASIN</th>
-    <th class="col-calc">Sales<br/>(7d)</th>
+    <th class="col-calc" title="${dailyPlan() ? "Units sold on Amazon in the last 30 days" : "Units sold in the last 7 days"}">Sales<br/>(${dailyPlan() ? "30d" : "7d"})</th>
     <th class="col-calc">Proj</th>
     <th class="col-calc">FBA<br/>Stock</th>
     <th class="col-calc">Deficit</th>
@@ -1944,6 +1946,10 @@ function renderPlanUpdate(lockState){
 }
 
 /* The empty state's version of the plan-update line. Same routes, same button. */
+/* Lock or Unlock from the banner (_plan_lock.html): re-read the plan so "Run plan update now" and the
+   edit controls follow the new lock state at once. */
+document.addEventListener("plan-lock-changed", () => { load(); });
+
 async function renderNoPlanUpdate(){
   const box = document.getElementById("no-plan-update");
   try{
@@ -1955,7 +1961,7 @@ async function renderNoPlanUpdate(){
     if(lockState && !lockState.locked){
       parts.push(`<button class="btn" type="button" onclick="runPlanUpdate(false)">Run plan update now</button>`);
     }else if(lockState){
-      parts.push("Plan locked until 7 pm. Use Emergency unlock to run the plan update now.");
+      parts.push("Plan locked. Unlock with the password (banner above) to run the plan update now.");
     }
     box.innerHTML = parts.join(" ");
   }catch(e){ box.innerHTML = ""; }
@@ -2475,6 +2481,10 @@ async function clearPlan(){
     document.getElementById("results").style.display = "none";
     document.getElementById("no-plan").style.display = "block";
     toast("Plan deleted", "success");
+    // The empty card's "Run plan update now" and the history list both depend on the plan
+    // being gone: re-render them, or the deleted plan still reads ACTIVE below.
+    renderNoPlanUpdate();
+    await loadHistory();
   }catch(e){ toast(e.message, "error"); }
 }
 
