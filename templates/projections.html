@@ -164,7 +164,7 @@ let edits = {};
 let settingEdits = {};
 const LEGS = [["supplier_to_wh", "Supplier→WH"], ["packing", "Packing"],
               ["wh_to_ixd", "WH→IXD"], ["ixd_to_fba", "IXD→FBA"]];
-const EDITABLE = ["seasonal_impact", "stock_markup"].concat(LEGS.map(l => l[0]));
+const EDITABLE = ["seasonal_impact"].concat(LEGS.map(l => l[0]));
 
 function esc(s){
   return String(s ?? "").replace(/[&<>"']/g, c => ({"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"}[c]));
@@ -264,7 +264,6 @@ const COLS = [
   ["kg_30d", "30-day sales", "num"], ["kg_7d", "7-day sales", "num"],
   ["daily_rate", "Daily", "num"], ["projection_30d", "Projection 30d", "num"],
   ["seasonal_impact", "Seasonal", "num edit lead"],
-  ["stock_markup", "Markup ×", "num edit lead"],
   ...LEGS.map(([k, l]) => [k, l + " (d)", "num edit lead"]),
   ["lead_total", "Lead total", "num lead"],
 ];
@@ -314,7 +313,7 @@ function editValue(r, field){
 }
 function editCell(r, field){
   const pending = (edits[r.key] || {})[field];
-  const step = field === "seasonal_impact" ? "0.05" : field === "stock_markup" ? "0.1" : "1";
+  const step = field === "seasonal_impact" ? "0.05" : "1";
   return `<td class="num edit lead"><input type="number" step="${step}" min="0" data-key="${esc(r.key)}"
     data-field="${field}" value="${esc(editValue(r, field))}"${pending !== undefined ? ' class="changed"' : ""}
     aria-label="${esc(field)} for ${esc(r.product)}"/></td>`;
@@ -368,7 +367,7 @@ function editBad(field, raw){
   const v = Number(raw);
   const range = (data.edit_ranges || {})[field] || [0, Infinity];
   if(!Number.isFinite(v) || v < range[0] || v > range[1]) return true;
-  return field !== "seasonal_impact" && field !== "stock_markup" && !Number.isInteger(v);
+  return field !== "seasonal_impact" && !Number.isInteger(v);
 }
 function refreshSaveButtons(){
   const count = Object.keys(edits).length;

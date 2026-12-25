@@ -34,8 +34,8 @@ def test_the_owners_worked_example():
     daily = out["daily_rate"] * 1.3
     assert out["lead_total"] == 22
     assert out["buffer_days"] == pytest.approx(5 * .4 + 2 * .3 + 10 * .5 + 5 * .3)       # 9.1
-    assert out["ideal_fba"] == pytest.approx(daily * 22 * 1.5, abs=0.2)
-    assert out["ideal_wh"] == pytest.approx(daily * 9.1 * 1.5, abs=0.2)
+    assert out["ideal_fba"] == pytest.approx(daily * 22, abs=0.2)
+    assert out["ideal_wh"] == pytest.approx(daily * 9.1, abs=0.2)
     assert out["total_stock"] == pytest.approx(out["ideal_fba"] + out["ideal_wh"], abs=0.1)
     assert out["projection_30d"] == pytest.approx(daily * 30, abs=0.2)
 
@@ -58,9 +58,7 @@ def test_the_buffer_is_the_slips_ADDED_and_the_settings_move_it():
     assert logic.compute(chana(), halved)["buffer_days"] == pytest.approx(9.1 - 2.5)
 
 
-def test_the_markup_scales_both_halves_and_growth_and_seasonal_scale_the_projection():
-    one = logic.compute(chana(), {**S, "stock_markup": 1.0})
-    assert logic.compute(chana(), S)["total_stock"] == pytest.approx(one["total_stock"] * 1.5, abs=0.2)
+def test_growth_and_seasonal_scale_the_projection():
     flat = logic.compute(chana(), {**S, "global_growth_rate": 0.0})
     festive = logic.compute(chana(seasonal_impact=2.0), {**S, "global_growth_rate": 0.0})
     assert festive["projection_30d"] == pytest.approx(flat["projection_30d"] * 2, abs=0.2)
@@ -80,8 +78,8 @@ def test_an_unknown_pack_weight_is_a_dash_never_zero_kg():
 def test_settings_are_checked_on_read_and_old_keys_are_ignored():
     got = logic.settings_or_default({"stock_markup": 0.5, "seven_day_weight": 0.7,
                                      "divergence_pct": 30, "global_growth_rate": "x"})
-    assert got["stock_markup"] == 1.5 and got["seven_day_weight"] == 0.7
-    assert got["global_growth_rate"] == 0.3 and "divergence_pct" not in got
+    assert got["seven_day_weight"] == 0.7
+    assert got["global_growth_rate"] == 0.3 and "divergence_pct" not in got and "stock_markup" not in got
 
 
 @pytest.mark.parametrize("field,value", [("packing", 2.5), ("packing", -1), ("seasonal_impact", 11),
@@ -90,10 +88,9 @@ def test_edits_outside_the_rules_are_refused(field, value):
     assert logic.edit_error(field, value)
 
 
-def test_only_seasonal_markup_and_the_four_lead_times_are_editable():
-    # Markup per product since 21 Dec 2026 ("the markup will be product wise").
-    assert logic.EDITABLE == ("seasonal_impact", "stock_markup", "supplier_to_wh", "packing",
-                              "wh_to_ixd", "ixd_to_fba")
+def test_only_seasonal_and_the_four_lead_times_are_editable():
+    # Markup removed 25 Dec 2026: the kilograms are all-channel now.
+    assert logic.EDITABLE == ("seasonal_impact", "supplier_to_wh", "packing", "wh_to_ixd", "ixd_to_fba")
 
 
 # ── the live table, from the Profit tab's own rows ──────────────────────────────────────────────
@@ -218,9 +215,9 @@ async def test_settings_save_refuse_and_reset(profit, auth_client):
     assert r.json()["settings"]["global_growth_rate"] == 0.5
     data = (await auth_client.get("/projections/last")).json()
     assert data["settings"]["global_growth_rate"] == 0.5
-    # Markup is per product now: the settings bar no longer changes it (21 Dec 2026).
+    # Markup is gone (25 Dec 2026): a stray value is not stored.
     r = await auth_client.post("/projections/settings", json={"stock_markup": 2.0})
-    assert r.json()["settings"]["stock_markup"] == logic.DEFAULT_SETTINGS["stock_markup"]
+    assert "stock_markup" not in r.json()["settings"]
     r = await auth_client.post("/projections/settings", json={"reset": True})
     assert r.json()["settings"] == logic.DEFAULT_SETTINGS
 
@@ -292,8 +289,9 @@ def test_the_manual_upload_and_remove_controls_are_gone():
         assert gone not in PAGE, gone
 
 
-def test_only_the_six_inputs_are_editable_on_screen():
-    assert 'const EDITABLE = ["seasonal_impact", "stock_markup"].concat(LEGS.map(l => l[0]));' in PAGE
+def test_only_the_five_inputs_are_editable_on_screen():
+    assert 'const EDITABLE = ["seasonal_impact"].concat(LEGS.map(l => l[0]));' in PAGE
+    assert "stock_markup" not in PAGE and "Markup" not in PAGE
     assert PAGE.count("editCell(") == 2      # its definition and the one call
 
 
@@ -352,8 +350,8 @@ def test_the_lead_times_and_the_settings_start_FOLDED():
     assert 'let leadOpen = localStorage.getItem("projections.leadOpen") === "1";' in PAGE
     assert '<div id="settings-card" hidden' in PAGE
     assert "table.collapsed .lead{display:none}" in PAGE
-    # Seasonal, markup and the four legs in COLS, plus the cell markup itself: every editable cell folds.
-    assert PAGE.count('"num edit lead"') == 4 and 'class="num edit lead"' in PAGE and '"num lead"' in PAGE
+    # Seasonal and the four legs in COLS, plus the cell markup itself: every editable cell folds.
+    assert PAGE.count('"num edit lead"') == 3 and 'class="num edit lead"' in PAGE and '"num lead"' in PAGE
 
 
 def test_the_formula_commentary_is_gone_and_numbers_are_whole():

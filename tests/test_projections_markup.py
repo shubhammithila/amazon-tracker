@@ -1,7 +1,10 @@
-"""Markup is set per product on Projections (21 Dec 2026).
+"""Markup is GONE from Projections (25 Dec 2026).
 
-Asked for as *"the markup will be product wise. not overall since growth is already there overall."*
-Growth stays account-wide; the account-wide markup becomes each product's starting value.
+Asked for as *"the markup thing in projection we can remove as i was earlier using it to mark up channel
+sales as there was no fk or website data"*. The 30- and 7-day kilograms now come from the Portfolio's
+all-channel rows (Amazon + Flipkart + website), so a multiplier on top would count those sales twice.
+Ideal FBA = daily x lead total; Ideal WH = daily x buffer. The `projection_row.stock_markup` column and
+its migration stay (history); nothing reads them.
 """
 from pathlib import Path
 
@@ -16,28 +19,28 @@ ROW = {"kg_30d": 300.0, "kg_7d": 70.0, "seasonal_impact": 1.0,
        "supplier_to_wh": 5, "packing": 2, "wh_to_ixd": 10, "ixd_to_fba": 5}
 
 
-def test_markup_is_a_per_product_edit():
-    assert "stock_markup" in logic.EDITABLE
-    assert logic.edit_error("stock_markup", 1.7) is None
+def test_markup_is_no_longer_an_edit_or_a_setting():
+    assert "stock_markup" not in logic.EDITABLE
+    assert "stock_markup" not in logic.EDIT_RANGES
+    assert "stock_markup" not in logic.DEFAULT_SETTINGS
+    assert logic.edit_error("stock_markup", 1.7) is not None
 
 
-def test_row_markup_overrides_setting():
+def test_a_stored_markup_is_ignored():
     settings = logic.settings_or_default({"stock_markup": 1.5})
-    one = logic.compute(dict(ROW, stock_markup=1.0), settings)["ideal_fba"]
-    two = logic.compute(dict(ROW, stock_markup=2.0), settings)["ideal_fba"]
-    assert two == pytest.approx(one * 2, rel=1e-3)
+    assert "stock_markup" not in settings
+    plain = logic.compute(dict(ROW), settings)
+    stored = logic.compute(dict(ROW, stock_markup=2.0), settings)
+    assert plain == stored
 
 
-def test_missing_row_markup_uses_setting():
-    settings = logic.settings_or_default({"stock_markup": 1.5})
-    a = logic.compute(dict(ROW), settings)["ideal_fba"]
-    b = logic.compute(dict(ROW, stock_markup=1.5), settings)["ideal_fba"]
-    assert a == b
-
-
-@pytest.mark.parametrize("value", [0.9, 5.1, "x"])
-def test_markup_out_of_range_rejected(value):
-    assert logic.edit_error("stock_markup", value) is not None
+def test_stock_to_hold_is_the_lead_time_and_buffer_with_no_multiplier():
+    settings = logic.settings_or_default({})
+    out = logic.compute(dict(ROW), settings)
+    daily = (0.6 * 70 / 7 + 0.4 * 300 / 30) * (1 + settings["global_growth_rate"])
+    assert out["ideal_fba"] == pytest.approx(daily * 22, abs=0.1)
+    assert out["ideal_wh"] == pytest.approx(daily * out["buffer_days"], abs=0.1)
+    assert out["cover_days"] == pytest.approx(22 + out["buffer_days"], abs=0.1)
 
 
 def test_migration_copies_current_markup_to_every_row(tmp_path, monkeypatch):

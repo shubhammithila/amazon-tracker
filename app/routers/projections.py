@@ -3,7 +3,7 @@
 Rebuilt 12 Oct 2026. The Business Report CSV upload, the "manual" sales mode, the per-row reset and
 remove controls and the Sunday refresh job are all gone: sales are read live every time (see
 `app.projections.service`), and the only things the owner edits are a product's seasonal factor and
-its four lead times, plus the account-wide settings (7-day weight, growth, markup, slips).
+its four lead times, plus the account-wide settings (7-day weight, growth, slips).
 """
 from __future__ import annotations
 
@@ -62,8 +62,7 @@ async def save(request: Request, body: dict = Body(...), db: AsyncSession = Depe
             if error:
                 return JSONResponse({"error": f"{row['product']}: {error}"}, status_code=400)
             number = float(value)
-            values[field] = (round(number, 1) if field == "stock_markup"
-                             else number if field == "seasonal_impact" else int(number))
+            values[field] = number if field == "seasonal_impact" else int(number)
         if values:
             cleaned.append((row, values))
     user = get_current_username(request) or ""
@@ -89,8 +88,7 @@ async def set_settings(request: Request, body: dict = Body(...), db: AsyncSessio
                        grant=Depends(require_area(permissions.PROJECTIONS))):
     """`{"seven_day_weight": 0.6, ...}`, or `{"reset": true}` for the defaults. All-or-nothing."""
     values = dict(logic.DEFAULT_SETTINGS) if body.get("reset") else {k: v for k, v in body.items()}
-    # Markup is per product since 21 Dec 2026 (the Markup column); the stored account-wide value is
-    # only the starting point for a product never saved, and is no longer changed from this bar.
+    # The stock markup was removed on 25 Dec 2026; an old client sending it is ignored.
     values.pop("stock_markup", None)
     for key, value in values.items():
         error = logic.setting_error(key, value)
