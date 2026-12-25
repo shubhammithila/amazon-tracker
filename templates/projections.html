@@ -327,7 +327,7 @@ function rowHtml(r){
     + `<td class="num stock" title="${esc(stockTitle)}">${kg(r.total_stock)}</td>`
     + `<td class="num" title="At Amazon or on its way: on hand, reserved and every inbound shipment">${kg(r.fba_kg)}</td>`
     + `<td class="num stock" title="Total stock to hold less FBA stock, before your warehouse stock">${kg(r.to_purchase)}</td>`
-    + `<td class="num">${kg(r.ideal_fba)}</td>`
+    + `<td class="num" title="${r.amazon_daily_rate == null ? "" : esc(`Amazon sales only (${whole(r.amazon_daily_rate)} kg/day before growth and seasonal) x ${whole(r.lead_total)} days lead time`)}">${kg(r.ideal_fba)}</td>`
     + `<td class="num">${kg(r.kg_30d)}</td><td class="num">${kg(r.kg_7d)}</td>`
     + `<td class="num">${r.daily_rate == null ? '<span class="dim">—</span>' : whole(r.daily_rate) + " kg/d"}</td>`
     + `<td class="num">${kg(r.projection_30d)}</td>`

@@ -6,9 +6,14 @@ The owner's formula (12 Oct 2026):
     projection     = daily x 30 x seasonal x (1 + company growth)          next 30 days, kg
     lead total     = supplier->WH + packing + WH->IXD + IXD->FBA           days
     WH buffer      = supplier->WH x 40% + packing x 30% + WH->IXD x 50% + IXD->FBA x 30%
-    ideal FBA      = projection / 30 x lead total
-    ideal WH       = projection / 30 x WH buffer
-    total to hold  = ideal FBA + ideal WH
+    total to hold  = projection / 30 x (lead total + WH buffer)            ALL channels
+    ideal FBA      = Amazon projection / 30 x lead total                    Amazon only
+    ideal WH       = total to hold - ideal FBA
+
+**FBA is Amazon's, the total is everyone's (25 Dec 2026):** "the ideal fba will be based on only
+amazon sales. ideal wh or total stock to purchase or total stock to hold will be based on overall
+sales." Flipkart and website orders ship from the warehouse, so the warehouse holds their share of
+the lead time on top of the buffer. A row with no Amazon figure counts every sale as Amazon's.
 
 **No markup since 25 Dec 2026.** The x1.5 stock markup was there to cover Flipkart and website
 sales the tab could not see ("i was earlier using it to mark up channel sales as there was no fk or
@@ -156,19 +161,24 @@ def compute(row: Mapping, settings: Mapping) -> dict:
     lead_total = sum(legs.values())
     buffer_days = sum(legs[leg] * settings[slip] / 100 for leg, slip in LEGS)
     seasonal = float(row.get("seasonal_impact") if row.get("seasonal_impact") is not None else 1.0)
+    uplift = seasonal * (1 + settings["global_growth_rate"])
 
     base = daily_rate(row.get("kg_30d"), row.get("kg_7d"), settings["seven_day_weight"])
+    # Amazon's own rate, for FBA only. No Amazon figure on the row = treat every sale as Amazon's.
+    amazon = daily_rate(row.get("amazon_kg_30d"), row.get("amazon_kg_7d"), settings["seven_day_weight"])
+    if row.get("amazon_kg_30d") is None:
+        amazon = base
     out = {"lead_total": round(lead_total, 1), "buffer_days": round(buffer_days, 2),
-           "daily_rate": None, "projection_30d": None, "ideal_fba": None, "ideal_wh": None,
-           "total_stock": None, "cover_days": round(lead_total + buffer_days, 1)}
+           "daily_rate": None, "amazon_daily_rate": None, "projection_30d": None, "ideal_fba": None,
+           "ideal_wh": None, "total_stock": None, "cover_days": round(lead_total + buffer_days, 1)}
     if base is None:
         return out
-    projected_daily = base * seasonal * (1 + settings["global_growth_rate"])
-    ideal_fba = projected_daily * lead_total
-    ideal_wh = projected_daily * buffer_days
-    out.update(daily_rate=round(base, 2), projection_30d=round(projected_daily * 30, 1),
-               ideal_fba=round(ideal_fba, 1), ideal_wh=round(ideal_wh, 1),
-               total_stock=round(ideal_fba + ideal_wh, 1))
+    projected_daily = base * uplift
+    total = projected_daily * (lead_total + buffer_days)
+    ideal_fba = amazon * uplift * lead_total
+    out.update(daily_rate=round(base, 2), amazon_daily_rate=round(amazon, 2),
+               projection_30d=round(projected_daily * 30, 1), ideal_fba=round(ideal_fba, 1),
+               ideal_wh=round(total - ideal_fba, 1), total_stock=round(total, 1))
     return out
 
 
