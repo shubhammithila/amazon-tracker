@@ -164,7 +164,7 @@ let edits = {};
 let settingEdits = {};
 const LEGS = [["supplier_to_wh", "Supplier→WH"], ["packing", "Packing"],
               ["wh_to_ixd", "WH→IXD"], ["ixd_to_fba", "IXD→FBA"]];
-const EDITABLE = ["seasonal_impact"].concat(LEGS.map(l => l[0]));
+const EDITABLE = ["seasonal_impact"].concat(LEGS.map(l => l[0]), ["safety_days"]);
 
 function esc(s){
   return String(s ?? "").replace(/[&<>"']/g, c => ({"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"}[c]));
@@ -180,7 +180,6 @@ const ico = (name, extra) =>
 /* ── settings ── */
 const SETTINGS = [
   ["global_growth_rate", "Growth %", v => v * 100, v => v / 100, 1],
-  ["seven_day_weight", "7-day weight %", v => v * 100, v => v / 100, 5],
   ["slip_supplier_to_wh", "Slip S→WH %", v => v, v => v, 5],
   ["slip_packing", "Slip packing %", v => v, v => v, 5],
   ["slip_wh_to_ixd", "Slip WH→IXD %", v => v, v => v, 5],
@@ -265,6 +264,7 @@ const COLS = [
   ["daily_rate", "Daily", "num"], ["projection_30d", "Projection 30d", "num"],
   ["seasonal_impact", "Seasonal", "num edit lead"],
   ...LEGS.map(([k, l]) => [k, l + " (d)", "num edit lead"]),
+  ["safety_days", "Safety (d)", "num edit lead"],
   ["lead_total", "Lead total", "num lead"],
 ];
 let leadOpen = localStorage.getItem("projections.leadOpen") === "1";

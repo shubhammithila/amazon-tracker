@@ -1090,8 +1090,10 @@ class ProjectionRow(Base):
     ixd_to_fba = Column(Integer, default=5)
     wh_buffer_days = Column(Numeric(6, 1), default=10)
     seasonal_impact = Column(Numeric(6, 2), default=1.0)
-    #: Per product since 21 Dec 2026; NULL = the account-wide `stock_markup` setting.
+    #: Unused since 25 Dec 2026 (markup removed); kept because the deploy detector reads it.
     stock_markup = Column(Numeric(3, 1))
+    #: Extra days of Amazon sales held at FBA on top of the lead time (25 Dec 2026). NULL = 7.
+    safety_days = Column(Integer)
     #: True when no `projection_defaults.json` entry matched this parent's name. See class docstring.
     needs_review = Column(Boolean, default=False, nullable=False)
 

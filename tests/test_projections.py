@@ -1,6 +1,7 @@
 """Portfolio -> Projections: how much stock to hold, live from the Profit tab's sales.
 
-The owner's formula, 12 Oct 2026: daily = 60% x 7-day rate + 40% x 30-day rate; projection =
+The owner's formula, 12 Oct 2026, as changed 25 Dec 2026: daily = the higher of the 7-day and 30-day
+rates; Ideal FBA = Amazon daily' x (lead total + safety days); projection =
 daily x 30 x seasonal x (1 + growth); Ideal FBA = daily' x lead total x markup; WH buffer = the
 slips added up; Ideal WH = daily' x buffer x markup; Total = FBA + WH.
 """
@@ -30,20 +31,19 @@ def chana(**kw):
 
 def test_the_owners_worked_example():
     out = logic.compute(chana(), S)
-    assert out["daily_rate"] == pytest.approx(0.6 * 340.48 / 7 + 0.4 * 1468.5 / 30, abs=0.01)
+    assert out["daily_rate"] == pytest.approx(max(340.48 / 7, 1468.5 / 30), abs=0.01)  # 48.95
     daily = out["daily_rate"] * 1.3
     assert out["lead_total"] == 22
     assert out["buffer_days"] == pytest.approx(5 * .4 + 2 * .3 + 10 * .5 + 5 * .3)       # 9.1
-    assert out["ideal_fba"] == pytest.approx(daily * 22, abs=0.2)
+    assert out["ideal_fba"] == pytest.approx(daily * (22 + 7), abs=0.2)                 # 7 safety days
     assert out["ideal_wh"] == pytest.approx(daily * 9.1, abs=0.2)
     assert out["total_stock"] == pytest.approx(out["ideal_fba"] + out["ideal_wh"], abs=0.1)
     assert out["projection_30d"] == pytest.approx(daily * 30, abs=0.2)
 
 
-def test_the_7_day_figure_weighs_MORE_than_the_30_day_one():
+def test_a_7_day_spike_sets_the_rate_at_once():
     spike = logic.compute(chana(kg_7d=700.0), S)["daily_rate"]
-    assert spike == pytest.approx(0.6 * 100 + 0.4 * 48.95, abs=0.01)
-    assert S["seven_day_weight"] > 0.5
+    assert spike == pytest.approx(100.0, abs=0.01)
 
 
 def test_ideal_fba_covers_the_FULL_lead_time_including_supplier_to_warehouse():
@@ -64,9 +64,9 @@ def test_growth_and_seasonal_scale_the_projection():
     assert festive["projection_30d"] == pytest.approx(flat["projection_30d"] * 2, abs=0.2)
 
 
-def test_no_7_day_window_is_the_30_day_rate_alone_but_a_quiet_week_is_blended():
-    assert logic.daily_rate(1500.0, None, 0.6) == pytest.approx(50.0)
-    assert logic.daily_rate(1500.0, 0.0, 0.6) == pytest.approx(20.0)
+def test_no_7_day_window_or_a_quiet_week_is_the_30_day_rate():
+    assert logic.daily_rate(1500.0, None) == pytest.approx(50.0)
+    assert logic.daily_rate(1500.0, 0.0) == pytest.approx(50.0)
 
 
 def test_an_unknown_pack_weight_is_a_dash_never_zero_kg():
@@ -76,9 +76,9 @@ def test_an_unknown_pack_weight_is_a_dash_never_zero_kg():
 
 
 def test_settings_are_checked_on_read_and_old_keys_are_ignored():
-    got = logic.settings_or_default({"stock_markup": 0.5, "seven_day_weight": 0.7,
+    got = logic.settings_or_default({"stock_markup": 0.5, "seven_day_weight": 0.7, "slip_packing": 20,
                                      "divergence_pct": 30, "global_growth_rate": "x"})
-    assert got["seven_day_weight"] == 0.7
+    assert got["slip_packing"] == 20 and "seven_day_weight" not in got
     assert got["global_growth_rate"] == 0.3 and "divergence_pct" not in got and "stock_markup" not in got
 
 
@@ -88,9 +88,10 @@ def test_edits_outside_the_rules_are_refused(field, value):
     assert logic.edit_error(field, value)
 
 
-def test_only_seasonal_and_the_four_lead_times_are_editable():
-    # Markup removed 25 Dec 2026: the kilograms are all-channel now.
-    assert logic.EDITABLE == ("seasonal_impact", "supplier_to_wh", "packing", "wh_to_ixd", "ixd_to_fba")
+def test_only_seasonal_the_four_lead_times_and_safety_days_are_editable():
+    # Markup removed and safety days added, 25 Dec 2026.
+    assert logic.EDITABLE == ("seasonal_impact", "supplier_to_wh", "packing", "wh_to_ixd", "ixd_to_fba",
+                              "safety_days")
 
 
 # ── the live table, from the Profit tab's own rows ──────────────────────────────────────────────
@@ -289,8 +290,8 @@ def test_the_manual_upload_and_remove_controls_are_gone():
         assert gone not in PAGE, gone
 
 
-def test_only_the_five_inputs_are_editable_on_screen():
-    assert 'const EDITABLE = ["seasonal_impact"].concat(LEGS.map(l => l[0]));' in PAGE
+def test_only_the_six_inputs_are_editable_on_screen():
+    assert 'const EDITABLE = ["seasonal_impact"].concat(LEGS.map(l => l[0]), ["safety_days"]);' in PAGE
     assert "stock_markup" not in PAGE and "Markup" not in PAGE
     assert PAGE.count("editCell(") == 2      # its definition and the one call
 
@@ -350,8 +351,8 @@ def test_the_lead_times_and_the_settings_start_FOLDED():
     assert 'let leadOpen = localStorage.getItem("projections.leadOpen") === "1";' in PAGE
     assert '<div id="settings-card" hidden' in PAGE
     assert "table.collapsed .lead{display:none}" in PAGE
-    # Seasonal and the four legs in COLS, plus the cell markup itself: every editable cell folds.
-    assert PAGE.count('"num edit lead"') == 3 and 'class="num edit lead"' in PAGE and '"num lead"' in PAGE
+    # Seasonal, the four legs and safety days in COLS, plus the cell markup: every editable cell folds.
+    assert PAGE.count('"num edit lead"') == 4 and 'class="num edit lead"' in PAGE and '"num lead"' in PAGE
 
 
 def test_the_formula_commentary_is_gone_and_numbers_are_whole():

@@ -13,22 +13,22 @@ S = {**logic.DEFAULT_SETTINGS, "global_growth_rate": 0.0}
 
 
 def row(**kw):
-    """Lead 5/2/10/5 = 22 days, buffer 9.1 days. 3,000 kg in 30 days overall, 1,800 kg on Amazon."""
+    """Lead 5/2/10/5 = 22 days, buffer 9.1 days, no safety days. 3,000 kg/30d overall, 1,800 on Amazon."""
     return {"kg_30d": 3000.0, "kg_7d": 700.0, "amazon_kg_30d": 1800.0, "amazon_kg_7d": 420.0,
             "seasonal_impact": 1.0, "supplier_to_wh": 5, "packing": 2, "wh_to_ixd": 10,
-            "ixd_to_fba": 5, **kw}
+            "ixd_to_fba": 5, "safety_days": 0, **kw}
 
 
 def test_ideal_fba_is_amazon_daily_kg_times_the_lead_time():
     out = logic.compute(row(), S)
-    amazon_daily = 0.6 * 420 / 7 + 0.4 * 1800 / 30            # 60 kg/day
+    amazon_daily = max(420 / 7, 1800 / 30)                     # 60 kg/day
     assert out["amazon_daily_rate"] == pytest.approx(amazon_daily)
     assert out["ideal_fba"] == pytest.approx(amazon_daily * 22, abs=0.1)
 
 
 def test_total_to_hold_is_all_channel_daily_kg_times_lead_plus_buffer():
     out = logic.compute(row(), S)
-    daily = 0.6 * 700 / 7 + 0.4 * 3000 / 30                    # 100 kg/day
+    daily = max(700 / 7, 3000 / 30)                            # 100 kg/day
     assert out["daily_rate"] == pytest.approx(daily)
     assert out["total_stock"] == pytest.approx(daily * (22 + 9.1), abs=0.1)
 

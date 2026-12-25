@@ -37,10 +37,10 @@ def test_a_stored_markup_is_ignored():
 def test_stock_to_hold_is_the_lead_time_and_buffer_with_no_multiplier():
     settings = logic.settings_or_default({})
     out = logic.compute(dict(ROW), settings)
-    daily = (0.6 * 70 / 7 + 0.4 * 300 / 30) * (1 + settings["global_growth_rate"])
-    assert out["ideal_fba"] == pytest.approx(daily * 22, abs=0.1)
+    daily = max(70 / 7, 300 / 30) * (1 + settings["global_growth_rate"])
+    assert out["ideal_fba"] == pytest.approx(daily * (22 + 7), abs=0.1)      # + 7 safety days
     assert out["ideal_wh"] == pytest.approx(daily * out["buffer_days"], abs=0.1)
-    assert out["cover_days"] == pytest.approx(22 + out["buffer_days"], abs=0.1)
+    assert out["cover_days"] == pytest.approx(22 + out["buffer_days"] + 7, abs=0.1)
 
 
 def test_migration_copies_current_markup_to_every_row(tmp_path, monkeypatch):
