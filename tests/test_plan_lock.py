@@ -86,9 +86,25 @@ async def test_packing_not_locked(clock, auth_client):
 
 
 @pytest.mark.anyio
-async def test_projections_save_locked(clock, auth_client):
-    r = await auth_client.post("/projections/save", json={"changes": [{"key": "X", "stock_markup": 2}]})
-    assert r.status_code == 423
+@pytest.mark.parametrize("method,path,body", [
+    ("post", "/projections/save", {"changes": [{"key": "X", "seasonal_impact": 1.2}]}),
+    ("post", "/projections/settings", {"global_growth_rate": 0.5}),
+    ("post", "/projections/merges", {"child_asin": "B0AAAAAAAA", "family_parent_asin": "B0BBBBBBBB"}),
+    ("delete", "/projections/merges/B0AAAAAAAA", None),
+])
+async def test_projections_edits_are_never_locked(clock, auth_client, method, path, body):
+    """Owner, 28 Dec: "projection to kabhi bhi edit kar sakte hain. bas shipments waale me shaam me
+    run hoga update." Projections is open all day; only the Shipment plan is locked."""
+    kwargs = {"json": body} if body is not None else {}
+    r = await getattr(auth_client, method)(path, **kwargs)
+    assert r.status_code != 423
+
+
+@pytest.mark.anyio
+async def test_projections_page_shows_no_lock_banner(clock, auth_client):
+    r = await auth_client.get("/portfolio-page/projections")
+    assert r.status_code == 200
+    assert "plan-lock" not in r.text
 
 
 @pytest.mark.anyio

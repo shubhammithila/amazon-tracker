@@ -1,10 +1,12 @@
 """Office-hours lock on the packing plan, with an owner emergency unlock (owner, 21 Dec 2026).
 
 Asked for as *"any manual changes in the plan not allowed between 9am-7pm"*, for everyone, *"but
-give me a fail safe in case of emergency"*. From 09:00 to 19:00 IST every plan-row write and every
-Projections edit that feeds the plan is refused with HTTP 423, in the server, not just on the page.
-The nightly update runs at 20:30, so a daytime edit to Projections would only take effect then
-anyway; refusing it keeps the screen from showing a target the plan does not follow.
+give me a fail safe in case of emergency"*. From 09:00 to 19:00 IST every plan-row write is refused
+with HTTP 423, in the server, not just on the page.
+
+**Projections is never locked** (owner, 28 Dec 2026: "projection to kabhi bhi edit kar sakte hain. bas
+shipments waale me shaam me run hoga update."). A daytime Projections edit simply reaches the plan at the
+20:30 update.
 
 **Not locked**: the warehouse's daytime work. Packing entries, submit/verify/reopen/release,
 over-pack approval, shipment creation, invoices and downloads.
